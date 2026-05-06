@@ -1,0 +1,20 @@
+# ─── 私密 / 凭证（绝对不能 commit） ───
+.env
+.env.local
+wrangler-worker.toml      # 本地真实配置（请用 .example 模板复制并填充）
+
+# ─── 个人数据（隐私敏感） ───
+locations.json            # 真实照片 + GPS 数据（用 locations.example.json 作为参考）
+thumbs/                   # 本地缩略图（已上传 R2）
+test-photos/
+
+# ─── 日志 / 缓存 / 临时文件 ───
+sync.log
+.wrangler/
+__pycache__/
+*.pyc
+*.tmp.jpg
+osxphotos_crash.log
+
+# ─── 系统垃圾 ───
+.DS_Store

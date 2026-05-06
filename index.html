@@ -1,0 +1,3327 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>地球相册</title>
+  <link href="https://cesium.com/downloads/cesiumjs/releases/1.119/Build/Cesium/Widgets/widgets.css" rel="stylesheet" />
+  <script src="https://cesium.com/downloads/cesiumjs/releases/1.119/Build/Cesium/Cesium.js"></script>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body, #cesiumContainer {
+      width: 100%; height: 100%; overflow: hidden;
+      background: #000;
+      font-family: -apple-system, 'PingFang SC', 'SF Pro Display', sans-serif;
+      color: #fff;
+    }
+
+    /* ── 加载屏 ── */
+    #loading {
+      position: fixed; inset: 0; background: #000;
+      display: flex; flex-direction: column; align-items: center; justify-content: center;
+      z-index: 500; transition: opacity 1.2s ease;
+    }
+    #loading.fade-out { opacity: 0; pointer-events: none; }
+    .loading-title { color: #FFD56B; font-size: 26px; font-weight: 300; letter-spacing: 10px; margin-bottom: 8px; }
+    .loading-sub   { color: rgba(255,255,255,0.3); font-size: 11px; letter-spacing: 3px; font-family: monospace; }
+    .loading-spinner { margin-top: 32px; width: 28px; height: 28px; border: 1.5px solid rgba(255,213,107,0.15); border-top-color: #FFD56B; border-radius: 50%; animation: spin 1s linear infinite; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    /* ── 顶部栏 ── */
+    #topbar { position: fixed; top: 0; left: 0; right: 0; height: 56px; display: flex; align-items: center; justify-content: space-between; padding: 0 20px; z-index: 30; pointer-events: none; }
+    .topbar-logo { display: flex; align-items: center; gap: 10px; pointer-events: auto; }
+    .logo-icon { width: 28px; height: 28px; border-radius: 8px; border: 1px solid rgba(255,213,107,0.3); background: rgba(255,213,107,0.06); display: flex; align-items: center; justify-content: center; }
+    .logo-icon svg { color: #FFD56B; }
+    .logo-text-main { font-size: 13px; letter-spacing: 0.05em; color: rgba(255,255,255,0.9); line-height: 1; }
+    .logo-text-sub  { font-size: 9px; letter-spacing: 0.3em; color: rgba(255,255,255,0.3); font-family: monospace; margin-top: 3px; }
+    .topbar-right { display: flex; align-items: center; gap: 8px; pointer-events: auto; }
+    .topbar-btn { background: rgba(255,255,255,0.04); border: 1px solid rgba(255,255,255,0.1); border-radius: 8px; padding: 5px 10px; font-size: 11px; font-family: monospace; color: rgba(255,255,255,0.5); cursor: pointer; transition: all 0.15s; }
+    .topbar-btn:hover { background: rgba(255,255,255,0.08); color: #fff; }
+    .topbar-btn.gold { background: rgba(255,213,107,0.1); border-color: rgba(255,213,107,0.3); color: #FFE8A8; }
+
+    /* ── 左侧面板 ── */
+    #panel-toggle {
+      position: fixed; top: 68px; left: 16px; z-index: 25;
+      width: 28px; height: 56px; border-radius: 8px;
+      background: rgba(10,15,25,0.85); border: 1px solid rgba(255,255,255,0.08);
+      backdrop-filter: blur(12px); cursor: pointer;
+      display: flex; align-items: center; justify-content: center;
+      color: rgba(255,255,255,0.4); font-size: 12px;
+      transition: color 0.15s, background 0.15s;
+    }
+    #panel-toggle:hover { color: #fff; background: rgba(20,30,50,0.9); }
+
+    #left-panel {
+      position: fixed; top: 68px; left: 52px; bottom: 16px;
+      width: 300px; z-index: 20;
+      display: flex; flex-direction: column; gap: 10px;
+      overflow: hidden; transition: opacity 0.25s, transform 0.25s;
+    }
+    #left-panel.hidden { opacity: 0; pointer-events: none; transform: translateX(-20px); }
+    #left-panel-scroll { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; padding-right: 2px; }
+    #left-panel-scroll::-webkit-scrollbar { width: 0; }
+
+    .panel-card { border-radius: 14px; border: 1px solid rgba(255,255,255,0.08); background: rgba(255,255,255,0.03); backdrop-filter: blur(24px); overflow: hidden; flex-shrink: 0; }
+    .panel-label { font-size: 10px; letter-spacing: 0.3em; color: rgba(255,255,255,0.4); font-family: monospace; text-transform: uppercase; }
+
+    /* 统计卡 */
+    #stats-card { padding: 14px 16px; }
+    .stats-live { display: flex; align-items: center; gap: 6px; margin-bottom: 10px; }
+    .stats-live-dot { width: 6px; height: 6px; border-radius: 50%; background: #FFD56B; animation: pdot 2s ease-in-out infinite; }
+    @keyframes pdot { 0%,100%{opacity:1}50%{opacity:0.4} }
+    .stats-total { display: flex; align-items: baseline; gap: 8px; margin-bottom: 3px; }
+    .stats-num   { font-size: 38px; font-weight: 600; letter-spacing: -2px; line-height: 1; }
+    .stats-unit  { font-size: 13px; color: rgba(255,255,255,0.5); }
+    .stats-range { font-size: 11px; color: rgba(255,255,255,0.35); font-family: monospace; margin-bottom: 12px; }
+    .stats-grid  { display: grid; grid-template-columns: repeat(2, 1fr); border-top: 1px solid rgba(255,255,255,0.05); }
+    .stats-cell  { padding: 8px 12px; }
+    .stats-cell + .stats-cell { border-left: 1px solid rgba(255,255,255,0.05); }
+    .stats-cell-lbl { font-size: 10px; letter-spacing: 0.2em; color: rgba(255,255,255,0.35); font-family: monospace; margin-bottom: 3px; }
+    .stats-cell-val { font-size: 17px; font-weight: 500; color: rgba(255,255,255,0.9); }
+
+    /* 城市列表 */
+    #citylist-card { display: flex; flex-direction: column; }
+    .citylist-header { padding: 12px 16px 8px; flex-shrink: 0; }
+    #citylist-rows { flex: 1; overflow-y: auto; }
+    #citylist-rows::-webkit-scrollbar { width: 3px; }
+    #citylist-rows::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.1); border-radius: 2px; }
+    .city-row { display: flex; align-items: center; gap: 10px; padding: 8px 16px; cursor: pointer; transition: background 0.15s; border-top: 1px solid rgba(255,255,255,0.04); }
+    .city-row:hover  { background: rgba(255,255,255,0.03); }
+    .city-row.active { background: rgba(255,213,107,0.08); }
+    .city-rank  { font-size: 10px; color: rgba(255,255,255,0.3); font-family: monospace; width: 16px; flex-shrink: 0; }
+    .city-info  { flex: 1; min-width: 0; }
+    .city-name  { font-size: 13px; color: rgba(255,255,255,0.85); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .city-sub   { font-size: 10px; color: rgba(255,255,255,0.35); font-family: monospace; margin-top: 1px; }
+    .city-bar-wrap { width: 40px; height: 3px; background: rgba(255,255,255,0.06); border-radius: 2px; overflow: hidden; flex-shrink: 0; }
+    .city-bar-fill { height: 100%; background: rgba(255,213,107,0.6); border-radius: 2px; }
+    .city-count { font-size: 11px; color: rgba(255,255,255,0.55); font-family: monospace; width: 28px; text-align: right; flex-shrink: 0; }
+
+    /* ── Tooltip ── */
+    #tooltip { position: fixed; min-width: 140px; padding: 12px 14px 11px; background: rgba(6,12,24,0.92); backdrop-filter: blur(24px); border: 1px solid rgba(255,213,107,0.18); border-radius: 14px; box-shadow: 0 8px 36px rgba(0,0,0,0.55); pointer-events: none; opacity: 0; transform: translateY(8px) scale(0.97); transition: opacity 0.18s, transform 0.18s; z-index: 50; }
+    #tooltip.show { opacity: 1; transform: translateY(0) scale(1); }
+    #tt-count { font-size: 24px; font-weight: 700; color: #fff; letter-spacing: -1px; line-height: 1; }
+    #tt-unit  { font-size: 11px; color: rgba(255,255,255,0.35); letter-spacing: 1.5px; font-family: monospace; margin: 3px 0 9px; }
+    .tt-div   { height: 1px; background: rgba(255,255,255,0.07); margin-bottom: 8px; }
+    #tt-date  { font-size: 12px; color: rgba(255,213,107,0.75); }
+
+    /* ── 抽屉遮罩 ── */
+    #drawer-backdrop { position: fixed; inset: 0; z-index: 90; display: none; }
+    #drawer-backdrop.active { display: block; }
+
+    /* ── 右侧抽屉 ── */
+    #drawer { position: fixed; top: 12px; right: 12px; bottom: 12px; width: 420px; border-radius: 16px; border: 1px solid rgba(255,255,255,0.1); background: rgba(8,15,28,0.97); backdrop-filter: blur(28px); box-shadow: 0 30px 80px rgba(0,0,0,0.7); transform: translateX(calc(100% + 20px)); transition: transform 0.4s cubic-bezier(0.22,0.61,0.36,1); display: flex; flex-direction: column; overflow: hidden; z-index: 100; }
+    #drawer.open { transform: translateX(0); }
+    #drawer-hero { position: relative; height: 190px; flex-shrink: 0; background: linear-gradient(135deg,#0a1a2e,#0d2137); }
+    #drawer-hero-img { width: 100%; height: 100%; object-fit: cover; opacity: 0; transition: opacity 0.4s; }
+    #drawer-hero-img.loaded { opacity: 1; }
+    #drawer-hero-veil { position: absolute; inset: 0; background: linear-gradient(to top, rgba(8,15,28,1) 0%, rgba(8,15,28,0.2) 60%, transparent 100%); }
+    #drawer-close { position: absolute; top: 12px; right: 12px; width: 30px; height: 30px; border-radius: 50%; background: rgba(0,0,0,0.5); border: 1px solid rgba(255,255,255,0.1); cursor: pointer; display: flex; align-items: center; justify-content: center; color: rgba(255,255,255,0.7); font-size: 16px; transition: background 0.2s; }
+    #drawer-close:hover { background: rgba(0,0,0,0.8); color: #fff; }
+    #drawer-cityinfo { position: absolute; left: 16px; right: 16px; bottom: 12px; }
+    #drawer-region { display: flex; align-items: center; gap: 6px; margin-bottom: 3px; }
+    .drawer-dot { width: 5px; height: 5px; border-radius: 50%; background: #FFD56B; }
+    #drawer-region-name { font-size: 10px; letter-spacing: 0.3em; color: rgba(255,213,107,0.8); font-family: monospace; }
+    #drawer-city-row { display: flex; align-items: baseline; justify-content: space-between; }
+    #drawer-city-name { font-size: 22px; font-weight: 600; letter-spacing: -0.5px; }
+    #drawer-city-count { text-align: right; }
+    #drawer-count-num { font-size: 18px; font-weight: 600; }
+    #drawer-count-lbl { font-size: 10px; color: rgba(255,255,255,0.4); font-family: monospace; }
+    #drawer-city-coord { font-size: 11px; color: rgba(255,255,255,0.4); font-family: monospace; margin-top: 2px; }
+    #drawer-body { flex: 1; overflow-y: auto; }
+    #drawer-body::-webkit-scrollbar { width: 3px; }
+    #drawer-body::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.1); border-radius: 2px; }
+
+    /* 心得 */
+    #journal-section { padding: 12px 16px; border-bottom: 1px solid rgba(255,255,255,0.06); position: relative; }
+    #journal-accentbar { position: absolute; left: 0; top: 12px; bottom: 12px; width: 2px; background: linear-gradient(to bottom, rgba(255,213,107,0), #FFD56B, rgba(255,213,107,0)); }
+    .journal-header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
+    .journal-title { display: flex; align-items: center; gap: 7px; }
+    .journal-title-text { font-size: 10px; letter-spacing: 0.3em; color: rgba(255,213,107,0.8); font-family: monospace; }
+    #journal-edit-btn { font-size: 10px; font-family: monospace; color: rgba(255,213,107,0.7); background: none; border: none; cursor: pointer; padding: 2px 6px; }
+    #journal-edit-btn:hover { color: #FFE8A8; }
+    #journal-view { font-size: 13px; line-height: 1.75; color: rgba(255,255,255,0.65); }
+    #journal-view.empty { color: rgba(255,255,255,0.3); font-style: italic; }
+    #journal-editor { display: none; flex-direction: column; gap: 8px; }
+    #journal-editor.active { display: flex; }
+    #journal-textarea { width: 100%; min-height: 80px; padding: 8px 10px; background: rgba(255,255,255,0.04); border: 1px solid rgba(255,255,255,0.1); border-radius: 8px; color: #fff; font-size: 13px; line-height: 1.75; resize: vertical; font-family: inherit; outline: none; }
+    #journal-textarea:focus { border-color: rgba(255,213,107,0.4); }
+    .journal-actions { display: flex; gap: 8px; }
+    .btn-save { flex: 1; padding: 6px; font-size: 11px; font-family: monospace; background: rgba(255,213,107,0.12); border: 1px solid rgba(255,213,107,0.35); color: #FFE8A8; border-radius: 8px; cursor: pointer; }
+    .btn-save:hover { background: rgba(255,213,107,0.22); }
+    .btn-cancel { padding: 6px 12px; font-size: 11px; font-family: monospace; background: rgba(255,255,255,0.04); border: 1px solid rgba(255,255,255,0.1); color: rgba(255,255,255,0.6); border-radius: 8px; cursor: pointer; }
+    #export-notes-btn { display: none; width: 100%; margin-top: 8px; padding: 5px; font-size: 10px; font-family: monospace; background: none; border: 1px dashed rgba(255,213,107,0.3); color: rgba(255,213,107,0.6); border-radius: 6px; cursor: pointer; }
+
+    /* 照片网格 */
+    .trip-label { font-size: 10px; color: rgba(255,213,107,0.55); letter-spacing: 1.5px; font-family: monospace; text-transform: uppercase; padding: 10px 14px 6px; }
+    .photo-grid { display: grid; grid-template-columns: repeat(3,1fr); gap: 3px; padding: 0 10px 6px; }
+    .photo-item { position: relative; border-radius: 5px; overflow: hidden; }
+    .photo-item img { display: block; width: 100%; aspect-ratio: 1; object-fit: cover; cursor: zoom-in; transition: opacity 0.15s, transform 0.15s; }
+    .photo-item img:hover { opacity: 0.8; transform: scale(1.04); }
+    .photo-item.is-hidden img { opacity: 0.2; }
+    .photo-item.is-hidden::after { content: '🚫'; position: absolute; top: 50%; left: 50%; transform: translate(-50%,-50%); font-size: 16px; pointer-events: none; }
+    .photo-item.selected img { outline: 2px solid #FFD56B; outline-offset: -2px; opacity: 1 !important; transform: none !important; }
+    .photo-item.selected::before { content: '✓'; position: absolute; top: 4px; left: 4px; z-index: 2; width: 16px; height: 16px; border-radius: 50%; background: #FFD56B; color: #000; font-size: 10px; font-weight: 700; display: flex; align-items: center; justify-content: center; }
+    .admin-mode .photo-item img { cursor: pointer; transform: none !important; }
+    .admin-mode .photo-item:not(.selected):hover img { opacity: 0.6; outline: 2px solid rgba(255,213,107,0.4); outline-offset: -2px; }
+    #admin-action-bar { display: none; position: sticky; bottom: 0; padding: 10px 12px; gap: 6px; align-items: center; background: rgba(8,15,28,0.97); border-top: 1px solid rgba(255,213,107,0.25); }
+    #admin-action-bar.active { display: flex; }
+    #admin-select-info { flex: 1; font-size: 11px; font-family: monospace; color: rgba(255,213,107,0.8); }
+    .admin-btn { font-size: 10px; font-family: monospace; padding: 5px 9px; border-radius: 6px; cursor: pointer; border: 1px solid; transition: background 0.15s; }
+    .admin-btn-hide { background: rgba(239,68,68,0.12); border-color: rgba(239,68,68,0.35); color: #fca5a5; }
+    .admin-btn-hide:hover { background: rgba(239,68,68,0.25); }
+    .admin-btn-show { background: rgba(34,197,94,0.12); border-color: rgba(34,197,94,0.35); color: #86efac; }
+    .admin-btn-show:hover { background: rgba(34,197,94,0.25); }
+    .admin-btn-cancel { background: rgba(255,255,255,0.05); border-color: rgba(255,255,255,0.15); color: rgba(255,255,255,0.6); }
+
+    /* ── 全局照片管理器 ── */
+    #photo-manager {
+      position: fixed; inset: 0; z-index: 300;
+      background: rgba(2,4,10,0.97); backdrop-filter: blur(20px);
+      display: none; flex-direction: column;
+    }
+    #photo-manager.open { display: flex; }
+    #pm-header { display: flex; align-items: center; gap: 12px; padding: 16px 20px; border-bottom: 1px solid rgba(255,255,255,0.07); flex-shrink: 0; }
+    .pm-title { font-size: 15px; font-weight: 500; }
+    .pm-sub   { font-size: 11px; color: rgba(255,255,255,0.4); font-family: monospace; margin-top: 2px; }
+    #pm-filters { display: flex; gap: 6px; margin-left: auto; }
+    .pm-filter { font-size: 11px; font-family: monospace; padding: 5px 12px; border-radius: 20px; border: 1px solid rgba(255,255,255,0.12); background: none; color: rgba(255,255,255,0.5); cursor: pointer; transition: all 0.15s; }
+    .pm-filter.active { background: rgba(255,213,107,0.12); border-color: rgba(255,213,107,0.4); color: #FFE8A8; }
+    #pm-close { width: 30px; height: 30px; border-radius: 50%; background: rgba(255,255,255,0.07); border: 1px solid rgba(255,255,255,0.12); color: rgba(255,255,255,0.6); font-size: 16px; cursor: pointer; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
+    #pm-close:hover { background: rgba(255,255,255,0.14); color: #fff; }
+    #pm-body { flex: 1; overflow-y: auto; padding: 16px 20px; }
+    #pm-body::-webkit-scrollbar { width: 4px; }
+    #pm-body::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.1); border-radius: 2px; }
+    .pm-loc-section { margin-bottom: 24px; }
+    .pm-loc-title { font-size: 13px; color: rgba(255,213,107,0.8); font-family: monospace; margin-bottom: 8px; padding-bottom: 6px; border-bottom: 1px solid rgba(255,255,255,0.06); }
+    .pm-photo-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(80px, 1fr)); gap: 4px; }
+    .pm-photo-item { position: relative; border-radius: 6px; overflow: hidden; cursor: pointer; }
+    .pm-photo-item img { display: block; width: 100%; aspect-ratio: 1; object-fit: cover; transition: opacity 0.15s; }
+    .pm-photo-item:hover img { opacity: 0.7; }
+    .pm-photo-item.is-hidden img { opacity: 0.15; }
+    .pm-photo-item.is-hidden::after { content: '🚫'; position: absolute; top: 50%; left: 50%; transform: translate(-50%,-50%); font-size: 14px; }
+    .pm-photo-item.is-hidden::before { content: ''; position: absolute; inset: 0; background: rgba(239,68,68,0.15); }
+    #pm-footer { display: flex; align-items: center; gap: 10px; padding: 12px 20px; border-top: 1px solid rgba(255,255,255,0.07); flex-shrink: 0; }
+    #pm-stats { flex: 1; font-size: 12px; font-family: monospace; color: rgba(255,255,255,0.5); }
+    .pm-btn { font-size: 11px; font-family: monospace; padding: 7px 14px; border-radius: 8px; cursor: pointer; border: 1px solid; transition: background 0.15s; }
+    #pm-export { background: rgba(255,213,107,0.1); border-color: rgba(255,213,107,0.35); color: #FFE8A8; }
+    #pm-export:hover { background: rgba(255,213,107,0.2); }
+    #pm-select-all-hidden { background: rgba(239,68,68,0.1); border-color: rgba(239,68,68,0.3); color: #fca5a5; }
+
+    /* ── Lightbox ── */
+    #lightbox { position: fixed; inset: 0; background: rgba(0,0,0,0.96); display: none; align-items: center; justify-content: center; z-index: 200; cursor: zoom-out; }
+    #lightbox.open { display: flex; }
+    #lightbox img { max-width: 95vw; max-height: 95vh; object-fit: contain; border-radius: 4px; }
+
+    #watermark { position: fixed; bottom: 10px; left: 20px; font-size: 9px; font-family: monospace; color: rgba(255,255,255,0.2); letter-spacing: 0.15em; z-index: 10; pointer-events: none; }
+
+
+    /* ── RECENTLY 模块 ── */
+    #recently-card { padding: 0; overflow: hidden; }
+    .recently-header { display: flex; justify-content: space-between; align-items: center; padding: 12px 16px 8px; }
+    #recently-meta { font-size: 10px; color: rgba(255,213,107,0.7); font-family: monospace; }
+    #recently-strip {
+      display: flex; gap: 3px; padding: 0 12px 10px;
+      overflow-x: auto; scroll-snap-type: x mandatory;
+    }
+    #recently-strip::-webkit-scrollbar { height: 0; }
+    .recent-thumb {
+      width: 64px; height: 64px; flex-shrink: 0; border-radius: 7px;
+      object-fit: cover; cursor: pointer; scroll-snap-align: start;
+      transition: opacity 0.15s, transform 0.15s;
+      background: rgba(255,255,255,0.06);
+    }
+    .recent-thumb:hover { opacity: 0.75; transform: scale(1.06); }
+    #recently-more {
+      padding: 8px 16px 12px; font-size: 11px; font-family: monospace;
+      color: rgba(255,213,107,0.7); cursor: pointer; text-align: center;
+      border-top: 1px solid rgba(255,255,255,0.05);
+    }
+    #recently-more:hover { color: #FFE8A8; }
+    /* ── 手机适配 ── */
+    @media (max-width: 768px) {
+      /* 面板：左侧侧边栏，JS 控制 transform */
+      #panel-toggle { top: 10px; left: 10px; width: 44px; height: 44px; border-radius: 10px; font-size: 20px; z-index: 200; }
+      #drawer { top: auto; bottom: 0; left: 0; right: 0; width: 100%; height: 82vh; border-radius: 20px 20px 0 0; transform: translateY(calc(100% + 20px)); }
+      #drawer.open { transform: translateY(0); }
+      #drawer-close { width: 48px; height: 48px; font-size: 22px; top: 10px; right: 10px; }
+      /* 面板内字体 */
+      .city-row { padding: 11px 16px; min-height: 46px; }
+      .city-name { font-size: 15px; }
+      .city-count { font-size: 13px; }
+      .panel-label { font-size: 10px; letter-spacing: 0.25em; }
+      #recently-meta { font-size: 10px; }
+      #recently-more { font-size: 13px; padding: 11px 16px; }
+      .citylist-header { padding: 12px 16px 8px; }
+      .recently-header { padding: 11px 16px 8px; }
+      /* 顶部留出空间避免被切换按钮遮住 */
+      #left-panel-scroll { padding-top: 54px; }
+      /* 卡片：原始透明玻璃，backdrop-filter 透出地球表面颜色 */
+      .panel-card { background: rgba(255,255,255,0.05); backdrop-filter: blur(28px); -webkit-backdrop-filter: blur(28px); border: 1px solid rgba(255,255,255,0.12); }
+      /* 顶栏按钮 */
+      .topbar-btn { padding: 7px 11px; font-size: 12px; }
+      .admin-btn { padding: 8px 12px; font-size: 12px; }
+      #topbar { padding: 0 12px 0 62px; } /* 左边留出 toggle 按钮的空间 */
+      .logo-text-sub { display: none; }
+      .photo-grid { grid-template-columns: repeat(2,1fr); gap: 4px; }
+      .pm-photo-grid { grid-template-columns: repeat(auto-fill, minmax(80px,1fr)); }
+      /* 防止 iOS Safari 因 font-size<16px 自动缩放页面 */
+      input, textarea, select { font-size: 16px !important; }
+    }
+
+    /* 密码弹窗 */
+    #pw-modal { display:none; position:fixed; inset:0; z-index:9999; background:rgba(0,0,0,0.65); backdrop-filter:blur(4px); align-items:center; justify-content:center; }
+    #pw-modal.open { display:flex; }
+    #pw-box { background:#0d1526; border:1px solid rgba(255,213,107,0.25); border-radius:14px; padding:28px 24px 20px; width:300px; max-width:90vw; box-shadow:0 8px 40px rgba(0,0,0,0.6); }
+    #pw-title { font-size:14px; font-family:monospace; color:rgba(255,255,255,0.85); margin-bottom:16px; letter-spacing:.04em; }
+    #pw-input { width:100%; box-sizing:border-box; background:rgba(255,255,255,0.06); border:1px solid rgba(255,213,107,0.3); border-radius:8px; color:#fff; font-size:15px; padding:10px 12px; outline:none; letter-spacing:.1em; }
+    #pw-input:focus { border-color:rgba(255,213,107,0.7); }
+    #pw-error { font-size:11px; color:#fca5a5; font-family:monospace; min-height:16px; margin-top:8px; }
+    #pw-btns { display:flex; gap:8px; margin-top:16px; justify-content:flex-end; }
+    .pw-btn { font-size:12px; font-family:monospace; padding:7px 16px; border-radius:7px; cursor:pointer; border:1px solid; transition:background 0.15s; }
+    .pw-btn-ok { background:rgba(255,213,107,0.15); border-color:rgba(255,213,107,0.5); color:#FFD56B; }
+    .pw-btn-ok:hover { background:rgba(255,213,107,0.28); }
+    .pw-btn-cancel { background:rgba(255,255,255,0.05); border-color:rgba(255,255,255,0.15); color:rgba(255,255,255,0.5); }
+    .pw-btn-cancel:hover { background:rgba(255,255,255,0.1); }
+
+    /* ── 浮动动作按钮（ADMIN 下方） ── */
+    #action-btns { position:fixed; top:62px; right:12px; z-index:200; display:flex; flex-direction:column; gap:7px; pointer-events:auto; }
+    /* 云朵形状按钮：左下角小尖角，其余大圆角，营造可爱感 */
+    .action-card-btn { display:block; text-align:center; background:rgba(255,255,255,0.04); border:1px solid rgba(255,255,255,0.12); border-radius:22px 22px 22px 6px; color:rgba(255,255,255,0.8); font-size:12px; font-family:monospace; padding:10px 16px; min-width:130px; cursor:pointer; transition:all 0.18s; white-space:nowrap; backdrop-filter:blur(16px); -webkit-backdrop-filter:blur(16px); box-shadow:0 2px 12px rgba(0,0,0,0.3); }
+    .action-card-btn:hover { background:rgba(255,213,107,0.12); color:#FFD56B; border-color:rgba(255,213,107,0.35); transform:scale(1.03); }
+    .action-card-btn:active { transform:scale(0.97); }
+    .action-card-btn:disabled { opacity:0.5; cursor:not-allowed; transform:none; }
+
+    /* ── 博主说卡片 ── */
+    #owner-post-card { display:none; }
+    .owner-post-content { font-size:13px; color:rgba(255,255,255,0.82); line-height:1.6; padding:4px 0 8px; }
+    .owner-post-time { font-size:10px; color:rgba(255,255,255,0.35); font-family:monospace; }
+
+    /* ── Stories 全屏弹窗 ── */
+    #stories-modal { display:none; position:fixed; inset:0; z-index:8000; background:#000; flex-direction:column; }
+    #stories-modal.open { display:flex; }
+    #stories-progress { display:flex; gap:4px; padding:12px 14px 0; position:absolute; top:0; left:0; right:0; z-index:2; }
+    .stories-bar { flex:1; height:2px; background:rgba(255,255,255,0.3); border-radius:2px; overflow:hidden; }
+    .stories-bar-fill { height:100%; background:#fff; border-radius:2px; width:0%; transition:width linear; }
+    #stories-img { width:100%; height:100%; object-fit:cover; }
+    #stories-overlay { position:absolute; inset:0; z-index:1; display:flex; flex-direction:column; justify-content:flex-end; background:linear-gradient(to top, rgba(0,0,0,0.8) 0%, transparent 50%); }
+    #stories-info { padding:24px 20px 40px; }
+    #stories-city { font-size:22px; font-weight:700; color:#fff; margin-bottom:4px; }
+    #stories-date { font-size:12px; color:rgba(255,255,255,0.6); font-family:monospace; }
+    #stories-close { position:absolute; top:14px; right:16px; z-index:10; background:rgba(0,0,0,0.4); border:1px solid rgba(255,255,255,0.2); border-radius:50%; width:36px; height:36px; display:flex; align-items:center; justify-content:center; color:rgba(255,255,255,0.9); font-size:20px; cursor:pointer; }
+    #stories-tap-left  { position:absolute; left:0; top:0; bottom:0; width:40%; z-index:2; }
+    #stories-tap-right { position:absolute; right:0; top:0; bottom:0; width:40%; z-index:2; }
+    #stories-end-card  { position:absolute; inset:0; z-index:3; display:none; flex-direction:column; align-items:center; justify-content:center; background:rgba(0,0,0,0.9); padding:32px; text-align:center; }
+    #stories-end-card.show { display:flex; }
+    #stories-end-emoji { font-size:48px; margin-bottom:16px; }
+    #stories-end-text  { font-size:17px; color:#fff; line-height:1.7; }
+
+    /* ── 留言弹窗 ── */
+    #msg-modal { display:none; position:fixed; inset:0; z-index:9000; background:rgba(0,0,0,0.65); backdrop-filter:blur(4px); align-items:center; justify-content:center; }
+    #msg-modal.open { display:flex; }
+    #msg-box { background:rgba(8,14,28,0.35); border:1px solid rgba(255,255,255,0.15); border-radius:16px; padding:28px 24px 20px; width:340px; max-width:92vw; backdrop-filter:blur(32px); -webkit-backdrop-filter:blur(32px); }
+    #msg-nickname, #msg-content { background:rgba(255,255,255,0.08); }
+
+    /* ── 弹幕面板（一体式） ── */
+    #danmaku-layer { display:none; }
+    #danmaku-panel { position:fixed; bottom:20px; right:16px; z-index:46; width:270px; background:rgba(8,14,28,0.38); border:1px solid rgba(255,255,255,0.13); border-radius:16px; backdrop-filter:blur(24px); -webkit-backdrop-filter:blur(24px); overflow:hidden; pointer-events:auto; }
+    #danmaku-header { display:flex; align-items:center; justify-content:space-between; padding:8px 12px 7px; border-bottom:1px solid rgba(255,255,255,0.08); }
+    #danmaku-header-label { font-size:11px; color:rgba(255,255,255,0.45); font-family:monospace; letter-spacing:.08em; }
+    #danmaku-toggle-btn { background:none; border:none; color:rgba(255,255,255,0.35); font-size:12px; cursor:pointer; padding:2px 4px; line-height:1; transition:color 0.15s; }
+    #danmaku-toggle-btn:hover { color:#FFD56B; }
+    /* 消息滚动区 */
+    #danmaku-messages-wrap { height:156px; overflow:hidden; position:relative; } /* 6行×26px */
+    #danmaku-messages { position:absolute; left:0; right:0; transition:transform 0.7s cubic-bezier(0.22,0.61,0.36,1); }
+    .danmaku-msg { padding:4px 12px; font-size:11.5px; font-family:-apple-system,'PingFang SC','Helvetica Neue',sans-serif; font-weight:300; color:rgba(255,255,255,0.82); line-height:1.4; min-height:26px; word-break:break-all; letter-spacing:0.02em; }
+    .danmaku-msg-name { font-weight:500; margin-right:3px; }
+    .danmaku-empty { padding:12px; font-size:11px; color:rgba(255,255,255,0.3); text-align:center; font-family:monospace; }
+    /* 输入区 */
+    #danmaku-footer { display:flex; gap:7px; padding:8px 9px; border-top:1px solid rgba(255,255,255,0.08); }
+    #danmaku-input { flex:1; background:rgba(255,255,255,0.06); border:1px solid rgba(255,255,255,0.12); border-radius:18px; color:#fff; font-size:12px; font-family:-apple-system,'PingFang SC',sans-serif; font-weight:300; padding:7px 12px; outline:none; min-width:0; transition:border-color 0.15s; letter-spacing:0.02em; }
+    #danmaku-input:focus { border-color:rgba(255,213,107,0.5); }
+    #danmaku-input::placeholder { color:rgba(255,255,255,0.28); }
+    #danmaku-send { background:rgba(255,213,107,0.15); border:1px solid rgba(255,213,107,0.3); border-radius:18px; color:#FFD56B; font-size:13px; padding:7px 11px; cursor:pointer; transition:background 0.15s; white-space:nowrap; flex-shrink:0; }
+    #danmaku-send:hover { background:rgba(255,213,107,0.28); }
+    /* 折叠状态 */
+    #danmaku-panel.collapsed #danmaku-messages-wrap { display:none; }
+    #danmaku-panel.collapsed #danmaku-header { border-bottom:none; }
+    #msg-title { font-size:15px; color:#fff; font-weight:600; margin-bottom:4px; }
+    #msg-subtitle { font-size:12px; color:rgba(255,255,255,0.4); margin-bottom:20px; }
+    .msg-label { font-size:11px; color:rgba(255,255,255,0.45); font-family:monospace; letter-spacing:.08em; margin-bottom:6px; }
+    #msg-nickname, #msg-content { width:100%; box-sizing:border-box; background:rgba(255,255,255,0.06); border:1px solid rgba(255,255,255,0.12); border-radius:8px; color:#fff; font-size:14px; padding:10px 12px; outline:none; resize:none; font-family:inherit; }
+    #msg-nickname:focus, #msg-content:focus { border-color:rgba(255,213,107,0.5); }
+    #msg-nickname { margin-bottom:14px; }
+    #msg-content { height:100px; margin-bottom:6px; }
+    #msg-error { font-size:11px; color:#fca5a5; min-height:16px; margin-bottom:12px; }
+    #msg-btns { display:flex; gap:8px; justify-content:flex-end; }
+    #msg-success { display:none; text-align:center; padding:20px 0 8px; }
+    #msg-success-emoji { font-size:40px; margin-bottom:12px; }
+    #msg-success-text { font-size:14px; color:rgba(255,255,255,0.8); line-height:1.7; }
+
+    /* ADMIN 留言查看 */
+    #messages-panel { display:none; }
+    #messages-panel.active { display:block; }
+    .msg-item { background:rgba(255,255,255,0.03); border:1px solid rgba(255,255,255,0.07); border-radius:8px; padding:10px 12px; margin-bottom:8px; font-size:12px; }
+    .msg-item-head { display:flex; justify-content:space-between; margin-bottom:4px; }
+    .msg-item-nick { color:#FFD56B; font-weight:600; }
+    .msg-item-time { color:rgba(255,255,255,0.3); font-family:monospace; }
+    .msg-item-body { color:rgba(255,255,255,0.85); margin-bottom:6px; line-height:1.5; }
+    .msg-item-meta { color:rgba(255,255,255,0.35); font-size:10px; line-height:1.6; }
+    /* ── AI 搜索框（顶部居中常驻） ── */
+    #ai-search-wrap {
+      position: fixed; top: 12px; left: 50%; transform: translateX(-50%);
+      z-index: 180; pointer-events: none;
+      width: min(560px, calc(100vw - 320px));   /* 桌面：留出 logo + 按钮空间 */
+      transition: top 0.35s cubic-bezier(0.22,0.61,0.36,1),
+                  left 0.35s cubic-bezier(0.22,0.61,0.36,1),
+                  width 0.35s cubic-bezier(0.22,0.61,0.36,1),
+                  opacity 0.3s, transform 0.35s cubic-bezier(0.22,0.61,0.36,1);
+    }
+    /* iOS WKWebView/微信浏览器对 input 元素有默认样式（圆角、阴影、padding），需要显式重置 */
+    #ai-search-bar, #ai-search-input {
+      box-sizing: border-box;
+    }
+    #ai-search-input {
+      appearance: none; -webkit-appearance: none;
+      margin: 0; padding: 0;
+      border-radius: 0;
+      line-height: 1.4;
+      height: auto;
+    }
+    /* 聚焦遮罩：点击关闭聚焦模式 */
+    #ai-search-backdrop {
+      display: none;
+      position: fixed; inset: 0;
+      background: rgba(0,0,0,0.55);
+      backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
+      z-index: 175;   /* 低于 search-wrap(180)，高于 panel(150)/drawer(100) */
+      animation: aiBackdropFade 0.3s ease;
+    }
+    @keyframes aiBackdropFade { from { opacity: 0 } to { opacity: 1 } }
+    body.ai-search-focused #ai-search-backdrop { display: block; }
+    /* 聚焦时其他 UI 全部淡出 */
+    body.ai-search-focused #left-panel,
+    body.ai-search-focused #drawer,
+    body.ai-search-focused #drawer-backdrop,
+    body.ai-search-focused #action-btns,
+    body.ai-search-focused #danmaku-panel,
+    body.ai-search-focused #panel-toggle,
+    body.ai-search-focused #topbar,
+    body.ai-search-focused #watermark {
+      opacity: 0 !important;
+      pointer-events: none !important;
+      transition: opacity 0.25s ease;
+    }
+    /* 聚焦时搜索框移到屏幕中央偏上 + 变宽 */
+    body.ai-search-focused #ai-search-wrap {
+      top: 22% !important;
+      left: 50% !important;
+      right: auto !important;
+      transform: translateX(-50%) !important;
+      width: min(560px, calc(100vw - 32px)) !important;
+    }
+    body.ai-search-focused #ai-search-bar {
+      width: 100% !important;
+      min-width: 0 !important;
+      padding: 14px 20px !important;
+      border-radius: 28px !important;       /* 聚焦时改成对称圆角，更像独立 modal */
+      backdrop-filter: blur(28px) !important;
+      -webkit-backdrop-filter: blur(28px) !important;
+    }
+    body.ai-search-focused #ai-search-input {
+      font-size: 15px !important;
+    }
+    #ai-search-wrap.hidden-by-drawer { opacity: 0; transform: translate(-50%, -20px); pointer-events: none !important; }
+    #ai-search-bar {
+      pointer-events: auto;
+      display: flex; align-items: center; gap: 10px;
+      background: rgba(255,255,255,0.06);
+      backdrop-filter: blur(28px); -webkit-backdrop-filter: blur(28px);
+      border: 1px solid rgba(255,255,255,0.12);
+      border-radius: 22px; padding: 10px 18px;
+      transition: background 0.2s, border-color 0.2s;
+    }
+    #ai-search-bar:hover, #ai-search-bar.focused {
+      background: rgba(255,255,255,0.09);
+      border-color: rgba(255,213,107,0.3);
+    }
+    #ai-search-input {
+      flex: 1;
+      background: transparent; border: 0; outline: 0;
+      color: #fff; font-size: 14px; font-family: inherit;
+    }
+    #ai-search-input::placeholder { color: rgba(255,255,255,0.45); }
+    #ai-search-clear {
+      background: rgba(255,255,255,0.08); border: 0;
+      width: 22px; height: 22px; border-radius: 50%;
+      color: rgba(255,255,255,0.6); font-size: 12px;
+      cursor: pointer; display: none;
+      align-items: center; justify-content: center;
+      transition: background 0.15s;
+    }
+    #ai-search-clear:hover { background: rgba(255,255,255,0.18); color: #fff; }
+    .ai-search-spinner {
+      width: 14px; height: 14px;
+      border: 2px solid rgba(255,213,107,0.2);
+      border-top-color: #FFD56B;
+      border-radius: 50%;
+      animation: aiSpin 0.8s linear infinite;
+    }
+    @keyframes aiSpin { to { transform: rotate(360deg); } }
+
+    /* 搜索结果面板 —— 跟搜索条一致的玻璃态 */
+    #ai-search-results {
+      pointer-events: auto;
+      margin-top: 10px;
+      background: rgba(255,255,255,0.06);
+      backdrop-filter: blur(28px); -webkit-backdrop-filter: blur(28px);
+      border: 1px solid rgba(255,255,255,0.12);
+      border-radius: 16px; padding: 14px;
+      max-height: calc(100vh - 100px); overflow-y: auto;
+      display: none;
+    }
+    #ai-search-results.show { display: block; }
+    #ai-search-results::-webkit-scrollbar { width: 4px; }
+    #ai-search-results::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.12); border-radius: 2px; }
+    #ai-search-status {
+      font-size: 11px; font-family: monospace;
+      color: rgba(255,255,255,0.5);
+      letter-spacing: 0.1em; margin-bottom: 10px;
+    }
+    #ai-search-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(110px, 1fr));
+      gap: 8px;
+    }
+    .ai-result-card {
+      position: relative; aspect-ratio: 1;
+      border-radius: 8px; overflow: hidden;
+      background: #0a1424;
+      cursor: zoom-in;
+      transition: transform 0.15s;
+    }
+    .ai-result-card:hover { transform: scale(1.04); }
+    .ai-result-card img {
+      width: 100%; height: 100%; object-fit: cover;
+      opacity: 0; transition: opacity 0.3s;
+    }
+    .ai-result-card img.loaded { opacity: 1; }
+    .ai-result-score {
+      position: absolute; left: 4px; bottom: 4px;
+      background: rgba(255,213,107,0.92); color: #000;
+      padding: 1px 6px; border-radius: 8px;
+      font-size: 10px; font-weight: 700; font-family: monospace;
+    }
+    .ai-result-pin {
+      position: absolute; right: 4px; bottom: 4px;
+      width: 22px; height: 22px; border-radius: 50%;
+      background: rgba(0,0,0,0.7); border: 1px solid rgba(255,255,255,0.2);
+      color: #FFD56B; font-size: 11px;
+      display: flex; align-items: center; justify-content: center;
+      cursor: pointer;
+      transition: background 0.15s, transform 0.15s;
+    }
+    .ai-result-pin:hover { background: rgba(255,213,107,0.3); transform: scale(1.15); }
+    .ai-result-meta {
+      position: absolute; left: 4px; right: 30px; top: 4px;
+      font-size: 10px; color: rgba(255,255,255,0.85);
+      background: rgba(0,0,0,0.5); padding: 1px 6px; border-radius: 6px;
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    #ai-search-suggest {
+      margin-top: 12px; padding-top: 10px;
+      border-top: 1px solid rgba(255,255,255,0.06);
+      font-size: 11px; color: rgba(255,255,255,0.4);
+    }
+    .ai-suggest-chip {
+      display: inline-block; margin: 0 6px 4px 0;
+      padding: 3px 9px; border-radius: 12px;
+      background: rgba(255,255,255,0.06);
+      color: rgba(255,213,107,0.85);
+      cursor: pointer;
+      transition: background 0.15s;
+    }
+    .ai-suggest-chip:hover { background: rgba(255,213,107,0.2); }
+    #ai-search-empty {
+      text-align: center; padding: 30px 10px;
+      color: rgba(255,255,255,0.5); font-size: 13px;
+    }
+
+    /* score 徽章：高分金色显眼，中分淡金，低分灰白（视觉区分置信度） */
+    .ai-result-score.score-high { background: rgba(255,213,107,0.95); color: #000; }
+    .ai-result-score.score-mid  { background: rgba(255,213,107,0.55); color: #1a1410; }
+    .ai-result-score.score-low  { background: rgba(255,255,255,0.35); color: rgba(0,0,0,0.7); }
+
+    @media (max-width: 768px) {
+      /* 移动端：搜索框跟"博主去哪儿/留言"按钮视觉对齐 */
+      /* top 数学：action-btns(62) + btn(39) + gap(7) + btn(39) + gap(7) = 154
+         实测因 sub-pixel rounding 偏 1px，改 153 让 gap 精确 7px */
+      #ai-search-wrap {
+        top: 153px;
+        left: auto;
+        right: 12px;
+        transform: none;
+        width: auto;
+      }
+      /* 搜索条本体：完全复制 .action-card-btn 的尺寸/外观（含高度 39px） */
+      #ai-search-bar {
+        border-radius: 22px 22px 22px 6px;
+        background: rgba(255,255,255,0.04);
+        border: 1px solid rgba(255,255,255,0.12);
+        padding: 0 16px;                     /* 上下 0，依靠固定 height 撑高 */
+        box-shadow: 0 2px 12px rgba(0,0,0,0.3);
+        backdrop-filter: blur(16px);
+        -webkit-backdrop-filter: blur(16px);
+        width: 130px;
+        height: 39px;                        /* 锁死跟按钮一样高 */
+        gap: 6px;
+        font-family: monospace;
+        align-items: center;                 /* 输入框垂直居中 */
+      }
+      #ai-search-input { min-width: 0; }
+      /* iOS 防缩放规则会强制 input 16px，这里覆盖成跟按钮一样 12px */
+      /* 代价：iOS Safari 真机上聚焦输入框会自动放大页面，但视觉一致性优先 */
+      #ai-search-input {
+        font-size: 12px !important;
+        font-family: monospace;
+      }
+      #ai-search-input::placeholder {
+        color: rgba(255,255,255,0.55);
+      }
+      /* 结果面板：从搜索条下方开始，全屏宽（避免被搜索条 130px 限死） */
+      #ai-search-results {
+        position: fixed;
+        top: 200px;
+        left: 12px; right: 12px;
+        max-height: calc(100vh - 220px);
+      }
+      #ai-search-grid { grid-template-columns: repeat(3, 1fr); }
+    }
+
+    /* ════════════════════════════════════════════════════════
+       手势控制（MediaPipe Hands）
+       全部默认隐藏，body.gesture-active 时才显示
+       完全独立的 z-index 层，不影响现有 UI
+       ════════════════════════════════════════════════════════ */
+    #gesture-video { display: none; }   /* 摄像头数据源，永不可见 */
+
+    /* 摄像头预览（左下角） */
+    #gesture-preview {
+      display: none;
+      position: fixed; bottom: 16px; left: 16px;
+      width: 200px; height: 150px;
+      border-radius: 12px;
+      border: 2px solid rgba(255,213,107,0.5);
+      background: #000;
+      z-index: 250;
+      box-shadow: 0 4px 20px rgba(0,0,0,0.5);
+    }
+    body.gesture-active #gesture-preview { display: block; }
+
+    /* 食指光标 */
+    #gesture-cursor {
+      display: none;
+      position: fixed;
+      width: 36px; height: 36px;
+      border-radius: 50%;
+      border: 2px solid #FFD56B;
+      background: rgba(255,213,107,0.15);
+      pointer-events: none;
+      transform: translate(-50%, -50%);
+      z-index: 260;
+      box-shadow: 0 0 16px rgba(255,213,107,0.5);
+      transition: width 0.15s, height 0.15s;
+    }
+    body.gesture-active #gesture-cursor.visible { display: block; }
+    /* 指点姿势激活时：光标变大变亮，提示用户"正在控制地球" */
+    #gesture-cursor.pointing {
+      width: 46px; height: 46px;
+      border-width: 3px;
+      background: rgba(255,213,107,0.25);
+      box-shadow: 0 0 24px rgba(255,213,107,0.7);
+    }
+    /* 握拳暂停时：光标变灰且变小，告知用户"系统已停止响应" */
+    #gesture-cursor.paused {
+      border-color: rgba(180,180,180,0.5);
+      background: rgba(180,180,180,0.15);
+      box-shadow: none;
+      width: 24px; height: 24px;
+    }
+
+    /* 捏合进度环（pinch hold 时出现） */
+    #gesture-pinch-progress {
+      display: none;
+      position: fixed;
+      width: 50px; height: 50px;
+      border-radius: 50%;
+      pointer-events: none;
+      transform: translate(-50%, -50%);
+      z-index: 261;
+      background: conic-gradient(#FFD56B calc(var(--p, 0) * 360deg), transparent 0);
+      -webkit-mask: radial-gradient(circle, transparent 56%, black 58%);
+              mask: radial-gradient(circle, transparent 56%, black 58%);
+    }
+    body.gesture-active #gesture-pinch-progress.visible { display: block; }
+
+    /* Toast 状态提示（左下角，预览框上方） */
+    #gesture-toast {
+      display: none;
+      position: fixed; bottom: 178px; left: 16px;
+      max-width: 200px;
+      padding: 8px 14px;
+      background: rgba(8,15,28,0.92);
+      color: #fff;
+      border-radius: 20px;
+      border: 1px solid rgba(255,213,107,0.3);
+      font-size: 12px;
+      z-index: 262;
+      pointer-events: none;
+      animation: gestureToastFade 0.3s ease;
+    }
+    #gesture-toast.show { display: block; }
+    @keyframes gestureToastFade {
+      from { opacity: 0; transform: translateY(8px); }
+      to   { opacity: 1; transform: translateY(0); }
+    }
+
+    /* 操作提示卡（顶部居中） */
+    #gesture-help {
+      display: none;
+      position: fixed;
+      top: 70px; left: 50%;
+      transform: translateX(-50%);
+      padding: 14px 22px;
+      background: rgba(8,15,28,0.85);
+      backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px);
+      color: #fff;
+      border-radius: 16px;
+      border: 1px solid rgba(255,213,107,0.25);
+      font-size: 12px;
+      z-index: 260;
+      text-align: center;
+      line-height: 1.8;
+      transition: opacity 0.5s;
+      pointer-events: none;
+    }
+    body.gesture-active #gesture-help { display: block; }
+    #gesture-help.faded { opacity: 0.25; }
+    #gesture-help-title {
+      color: #FFD56B; font-family: monospace;
+      font-size: 11px; letter-spacing: 0.2em;
+      margin-bottom: 6px;
+    }
+
+    /* 状态指示灯（右下角小红点：录像中） */
+    #gesture-recording {
+      display: none;
+      position: fixed; top: 12px; left: 12px;
+      padding: 4px 10px 4px 8px;
+      background: rgba(255,40,40,0.85);
+      color: #fff;
+      border-radius: 12px;
+      font-size: 11px; font-family: monospace;
+      z-index: 263;
+      animation: gestureRecPulse 1.5s ease infinite;
+    }
+    body.gesture-active #gesture-recording { display: inline-block; }
+    @keyframes gestureRecPulse {
+      0%,100% { box-shadow: 0 0 0 0 rgba(255,40,40,0.6); }
+      50%     { box-shadow: 0 0 0 8px rgba(255,40,40,0); }
+    }
+
+  </style>
+</head>
+<body>
+
+<!-- 弹幕面板（一体式） -->
+<div id="danmaku-layer"></div>
+<div id="danmaku-panel" class="collapsed">
+  <div id="danmaku-header">
+    <span id="danmaku-header-label">💬 弹幕墙</span>
+    <button id="danmaku-toggle-btn" title="收起/展开">▲</button>
+  </div>
+  <div id="danmaku-messages-wrap">
+    <div id="danmaku-messages"></div>
+  </div>
+  <div id="danmaku-footer">
+    <input id="danmaku-input" type="text" placeholder="飞一条弹幕～" maxlength="30" />
+    <button id="danmaku-send">🚀</button>
+  </div>
+</div>
+
+<!-- Stories 弹窗 -->
+<div id="stories-modal">
+  <div id="stories-progress"></div>
+  <img id="stories-img" alt="" />
+  <div id="stories-overlay">
+    <div id="stories-info">
+      <div id="stories-city"></div>
+      <div id="stories-date"></div>
+    </div>
+  </div>
+  <button id="stories-close">×</button>
+  <div id="stories-tap-left"></div>
+  <div id="stories-tap-right"></div>
+  <div id="stories-end-card">
+    <div id="stories-end-emoji">🌍</div>
+    <div id="stories-end-text"></div>
+  </div>
+</div>
+
+<!-- 留言弹窗 -->
+<div id="msg-modal">
+  <div id="msg-box">
+    <div id="msg-title">📮 给博主捎句话</div>
+    <div id="msg-subtitle">悄悄话，只有博主能看到～</div>
+    <div id="msg-form">
+      <div class="msg-label">昵称（选填）</div>
+      <input id="msg-nickname" type="text" placeholder="你的名字或外号" maxlength="20" />
+      <div class="msg-label">想说什么</div>
+      <textarea id="msg-content" placeholder="留下你的足迹和话语吧…" maxlength="500"></textarea>
+      <div id="msg-error"></div>
+      <div id="msg-btns">
+        <button class="pw-btn pw-btn-cancel" id="msg-cancel">取消</button>
+        <button class="pw-btn pw-btn-ok" id="msg-send">发送 ✈️</button>
+      </div>
+    </div>
+    <div id="msg-success">
+      <div id="msg-success-emoji">🍾</div>
+      <div id="msg-success-text">已悄悄塞到博主的漂流瓶里<br>等他漂回来看～</div>
+    </div>
+  </div>
+</div>
+
+<!-- 密码弹窗 -->
+<div id="pw-modal">
+  <div id="pw-box">
+    <div id="pw-title">🔐 请输入管理员密码</div>
+    <input id="pw-input" type="password" placeholder="••••••••" autocomplete="current-password" />
+    <div id="pw-error"></div>
+    <div id="pw-btns">
+      <button class="pw-btn pw-btn-cancel" id="pw-cancel">取消</button>
+      <button class="pw-btn pw-btn-ok" id="pw-confirm">确认</button>
+    </div>
+  </div>
+</div>
+
+<div id="cesiumContainer"></div>
+
+<div id="loading">
+  <div class="loading-title">地球相册</div>
+  <div class="loading-sub" id="loading-sub">正在加载足迹…</div>
+  <div class="loading-spinner"></div>
+</div>
+
+<!-- 顶部栏 -->
+<header id="topbar">
+  <div class="topbar-logo">
+    <div class="logo-icon">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+        <circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/>
+      </svg>
+    </div>
+    <div>
+      <div class="logo-text-main">Earth Album</div>
+      <div class="logo-text-sub">GEOSPATIAL · MEMORY · ARCHIVE</div>
+    </div>
+  </div>
+  <div class="topbar-right">
+    <button class="topbar-btn" id="admin-toggle-btn">🔒 ADMIN</button>
+    <button class="topbar-btn gold" id="pm-open-btn" style="display:none">📷 照片管理</button>
+  </div>
+</header>
+
+<!-- AI 搜索框 -->
+<div id="ai-search-backdrop"></div>
+<div id="ai-search-wrap">
+  <div id="ai-search-bar">
+    <span style="font-size:14px">🔍</span>
+    <input id="ai-search-input" type="text" autocomplete="off" placeholder="AI 搜索图片，试试「温暖的回忆」「海边日落」" />
+    <span class="ai-search-spinner" id="ai-search-spinner" style="display:none"></span>
+    <button id="ai-search-clear" type="button" title="清除">✕</button>
+  </div>
+  <div id="ai-search-results">
+    <div id="ai-search-status"></div>
+    <div id="ai-search-grid"></div>
+    <div id="ai-search-empty" style="display:none"></div>
+    <div id="ai-search-suggest">
+      <span class="ai-suggest-chip">夕阳</span>
+      <span class="ai-suggest-chip">美食</span>
+      <span class="ai-suggest-chip">雪景</span>
+      <span class="ai-suggest-chip">夜景</span>
+      <span class="ai-suggest-chip">温暖的回忆</span>
+      <span class="ai-suggest-chip">街道人物</span>
+    </div>
+  </div>
+</div>
+
+<!-- 浮动动作按钮（ADMIN 正下方） -->
+<div id="action-btns">
+  <button class="action-card-btn" id="btn-wheres-blogger">✨ 博主去哪了</button>
+  <button class="action-card-btn" id="btn-leave-message">💬 给博主留言</button>
+</div>
+
+<!-- 左侧面板收起按钮 -->
+<button id="panel-toggle" title="收起/展开面板">◀</button>
+
+<!-- 左侧面板 -->
+<aside id="left-panel">
+  <div id="left-panel-scroll">
+
+    <!-- 统计卡 -->
+    <div class="panel-card" id="stats-card">
+      <div class="stats-live">
+        <div class="stats-live-dot"></div>
+        <span class="panel-label">FOOTPRINT · LIVE</span>
+      </div>
+      <div class="stats-total">
+        <div class="stats-num" id="stat-total">—</div>
+        <div class="stats-unit">photos</div>
+      </div>
+      <div class="stats-range" id="stat-range">—</div>
+      <div class="stats-grid">
+        <div class="stats-cell"><div class="stats-cell-lbl">LOCATIONS</div><div class="stats-cell-val" id="stat-locs">—</div></div>
+        <div class="stats-cell"><div class="stats-cell-lbl">YEARS</div><div class="stats-cell-val" id="stat-years">—</div></div>
+      </div>
+    </div>
+
+    <!-- RECENTLY 模块（在 ALL LOCATIONS 之前） -->
+    <div class="panel-card" id="recently-card" style="display:none">
+      <div class="recently-header">
+        <span class="panel-label">RECENTLY</span>
+        <span id="recently-meta"></span>
+      </div>
+      <div id="recently-strip"></div>
+      <div id="recently-more">查看全部 →</div>
+    </div>
+
+    <!-- 博主说（有内容时显示） -->
+    <div class="panel-card" id="owner-post-card">
+      <div class="citylist-header">
+        <span class="panel-label">💬 博主说</span>
+      </div>
+      <div style="padding:0 16px 14px">
+        <div class="owner-post-content" id="owner-post-content"></div>
+        <div class="owner-post-time" id="owner-post-time"></div>
+      </div>
+    </div>
+
+    <!-- 城市列表（可滑动，全部展示） -->
+    <div class="panel-card" id="citylist-card">
+      <div class="citylist-header">
+        <span class="panel-label">ALL LOCATIONS</span>
+      </div>
+      <div id="citylist-rows"></div>
+    </div>
+
+
+    <!-- ADMIN 留言查看（admin 模式解锁） -->
+    <div class="panel-card" id="messages-panel">
+      <div class="citylist-header" style="display:flex;justify-content:space-between;align-items:center">
+        <span class="panel-label">📨 访客留言</span>
+        <span id="messages-count" style="font-size:10px;color:rgba(255,213,107,0.6);font-family:monospace"></span>
+      </div>
+      <div id="messages-list" style="padding:0 12px 12px;max-height:300px;overflow-y:auto"></div>
+    </div>
+
+  </div>
+</aside>
+
+<!-- Tooltip -->
+<div id="tooltip">
+  <div id="tt-count"></div>
+  <div id="tt-unit">张照片</div>
+  <div class="tt-div"></div>
+  <div id="tt-date"></div>
+</div>
+
+<!-- 抽屉遮罩（点空白处关闭） -->
+<div id="drawer-backdrop"></div>
+
+<!-- 右侧抽屉 -->
+<aside id="drawer">
+  <div id="drawer-hero">
+    <img id="drawer-hero-img" alt="" />
+    <div id="drawer-hero-veil"></div>
+    <div id="drawer-close">×</div>
+    <div id="drawer-cityinfo">
+      <div id="drawer-region"><div class="drawer-dot"></div><span id="drawer-region-name"></span></div>
+      <div id="drawer-city-row">
+        <div>
+          <div id="drawer-city-name">—</div>
+          <div id="drawer-city-coord">—</div>
+        </div>
+        <div id="drawer-city-count">
+          <div id="drawer-count-num">—</div>
+          <div id="drawer-count-lbl">PHOTOS</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="drawer-body">
+    <div id="journal-section">
+      <div id="journal-accentbar"></div>
+      <div class="journal-header">
+        <div class="journal-title">
+          <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="#FFD56B" stroke-width="2" opacity="0.8"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
+          <span class="journal-title-text">JOURNAL · 感想心得</span>
+        </div>
+        <button id="journal-edit-btn">✏️ 编辑</button>
+      </div>
+      <div id="journal-view" class="empty">还没有记录，点击编辑写下感想。</div>
+      <div id="journal-editor">
+        <textarea id="journal-textarea" placeholder="写下你对这个地方的记忆和感想…"></textarea>
+        <div class="journal-actions">
+          <button class="btn-save" id="journal-save-btn">💾 保存</button>
+          <button class="btn-cancel" id="journal-cancel-btn">取消</button>
+        </div>
+      </div>
+      <button id="export-notes-btn" style="display:none"></button>
+    </div>
+    <div id="photo-content"></div>
+    <div id="admin-action-bar">
+      <span id="admin-select-info">0 张选中</span>
+      <button class="admin-btn admin-btn-hide" id="btn-hide-selected">设为不可见</button>
+      <button class="admin-btn admin-btn-show" id="btn-show-selected">恢复可见</button>
+      <button class="admin-btn admin-btn-cancel" id="btn-cancel-select">取消</button>
+    </div>
+
+    <!-- RECENTLY 模块 -->
+    <div class="panel-card" id="recently-card" style="display:none">
+      <div class="recently-header">
+        <span class="panel-label">RECENTLY</span>
+        <span id="recently-meta"></span>
+      </div>
+      <div id="recently-strip"></div>
+      <div id="recently-more">查看全部 →</div>
+    </div>
+
+  </div>
+</aside>
+
+<!-- 全局照片管理器 -->
+<div id="photo-manager">
+  <div id="pm-header">
+    <div>
+      <div class="pm-title">照片可见度管理</div>
+      <div class="pm-sub">点击照片切换可见/隐藏 · 修改后点「导出」重新部署即可</div>
+    </div>
+    <div id="pm-filters">
+      <button class="pm-filter active" data-filter="all">全部</button>
+      <button class="pm-filter" data-filter="visible">可见</button>
+      <button class="pm-filter" data-filter="hidden">已隐藏</button>
+    </div>
+    <button id="pm-close">×</button>
+  </div>
+  <div id="pm-body"></div>
+  <div id="pm-footer">
+    <span id="pm-stats">—</span>
+    <button class="pm-btn" id="pm-export">✓ 已自动同步到云端</button>
+  </div>
+</div>
+
+<div id="lightbox"><img alt="" /></div>
+<div id="watermark"></div>
+
+<script>
+const WORKER_URL = 'https://api.your-domain.com';
+// 密码不写在源码里——用户输入后存在此变量，页面关闭自动清除
+let sessionPassword = null;
+
+// ── 密码弹窗 ──────────────────────────────────────────────────
+// 发给 Worker 验证，通过后把密码存进 sessionPassword（内存）
+// 返回 Promise<boolean>：true=验证通过，false=取消
+function askPassword(title = '请输入管理员密码') {
+  return new Promise(resolve => {
+    const modal     = document.getElementById('pw-modal');
+    const input     = document.getElementById('pw-input');
+    const error     = document.getElementById('pw-error');
+    const btnOk     = document.getElementById('pw-confirm');
+    const btnCancel = document.getElementById('pw-cancel');
+
+    document.getElementById('pw-title').textContent = '🔐 ' + title;
+    input.value = '';
+    error.textContent = '';
+    modal.classList.add('open');
+    setTimeout(() => input.focus(), 50);
+
+    function cleanup() {
+      modal.classList.remove('open');
+      btnOk.removeEventListener('click', onOk);
+      btnCancel.removeEventListener('click', onCancel);
+      input.removeEventListener('keydown', onKey);
+    }
+    async function onOk() {
+      const pw = input.value;
+      if (!pw) return;
+      btnOk.disabled = true;
+      btnOk.textContent = '验证中…';
+      try {
+        // 发给 Worker 验证，密码正确返回 200，错误返回 401
+        const res = await fetch(`${WORKER_URL}/verify`, {
+          method: 'POST',
+          headers: { 'Authorization': `Bearer ${pw}` },
+        });
+        if (res.ok) {
+          sessionPassword = pw;  // 存入内存，页面关闭自动清除
+          cleanup();
+          resolve(true);
+        } else {
+          error.textContent = '密码错误，请重试';
+          input.value = '';
+          input.focus();
+        }
+      } catch(e) {
+        error.textContent = '网络错误，请重试';
+      } finally {
+        btnOk.disabled = false;
+        btnOk.textContent = '确认';
+      }
+    }
+    function onCancel() { cleanup(); resolve(false); }
+    function onKey(e) {
+      if (e.key === 'Enter') onOk();
+      if (e.key === 'Escape') onCancel();
+    }
+    btnOk.addEventListener('click', onOk);
+    btnCancel.addEventListener('click', onCancel);
+    input.addEventListener('keydown', onKey);
+  });
+}
+const GOLD     = Cesium.Color.fromCssColorString('#FFD56B').withAlpha(0.75);
+const GOLD_DIM = Cesium.Color.fromCssColorString('#FFD56B');
+
+// ══════════════════════════════════════════════════════════════
+// 1. Cesium
+// ══════════════════════════════════════════════════════════════
+Cesium.Ion.defaultAccessToken =
+  'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJqdGkiOiJhYTJmMDM4OS1kMjgxLTQwMmEtOTc2MC04ZWRlYzI1YThhZGMiLCJpZCI6NDIzNDYyLCJpYXQiOjE3NzcxMjg5MTJ9.WBgzBkhVsNbGWM1Vp--E53bynQeG1YXwyuAAfi5XhzM';
+
+const viewer = new Cesium.Viewer('cesiumContainer', {
+  animation:false, timeline:false, geocoder:false, homeButton:false,
+  sceneModePicker:false, baseLayerPicker:false, navigationHelpButton:false,
+  fullscreenButton:false, infoBox:false, selectionIndicator:false,
+  terrainProvider: new Cesium.EllipsoidTerrainProvider(),
+});
+viewer.cesiumWidget.creditContainer.style.display = 'none';
+
+Cesium.createWorldTerrainAsync({requestWaterMask:true, requestVertexNormals:true})
+  .then(tp => { viewer.terrainProvider = tp; }).catch(()=>{});
+
+const globe = viewer.scene.globe;
+globe.baseColor = Cesium.Color.BLACK;
+globe.enableLighting = true;
+globe.maximumScreenSpaceError = 1;
+globe.showGroundAtmosphere = false;  // 关掉地表蓝色大气光晕
+const atmo = viewer.scene.skyAtmosphere;
+atmo.show = false;  // 关掉太空视角蓝色边缘光晕，地球轮廓更黑
+viewer.scene.sun  = new Cesium.Sun();
+viewer.scene.moon = new Cesium.Moon();
+
+try {
+  const bloom = viewer.scene.postProcessStages.bloom;
+  bloom.enabled = true;
+  bloom.uniforms.glowOnly=false; bloom.uniforms.contrast=128;
+  bloom.uniforms.brightness=-0.3; bloom.uniforms.delta=1.0;
+  bloom.uniforms.sigma=2.0; bloom.uniforms.stepSize=1.0;
+} catch(e){}
+
+Cesium.createWorldImageryAsync({style: Cesium.IonWorldImageryStyle.AERIAL_WITH_LABELS})
+  .then(p=>{ const l=viewer.imageryLayers.addImageryProvider(p); l.saturation=0.55; l.brightness=0.9; l.contrast=1.1; })
+  .catch(()=> Cesium.TileMapServiceImageryProvider.fromUrl(Cesium.buildModuleUrl('Assets/Textures/NaturalEarthII')).then(p=>viewer.imageryLayers.addImageryProvider(p)));
+
+viewer.camera.setView({
+  destination: Cesium.Cartesian3.fromDegrees(105,35,15_000_000),
+  orientation: {heading:0, pitch:-Math.PI/2, roll:0},
+});
+
+// ══════════════════════════════════════════════════════════════
+// 2. 自转 + 脉冲
+// ══════════════════════════════════════════════════════════════
+let isUserInteracting=false, _pulseT=0;
+const canvas = viewer.scene.canvas;
+
+// 无操作 5 秒后自动飞回中国大陆（仅在抽屉关闭时）
+let _autoReturnTimer = null;
+function scheduleAutoReturn(){
+  if(_autoReturnTimer) clearTimeout(_autoReturnTimer);
+  _autoReturnTimer = setTimeout(()=>{
+    if(!document.getElementById('drawer').classList.contains('open')){
+      viewer.camera.flyTo({
+        destination: Cesium.Cartesian3.fromDegrees(105, 35, 7_000_000),
+        orientation: { heading:0, pitch:-Math.PI/2.2, roll:0 },
+        duration: 2.0,
+      });
+    }
+  }, 5000);
+}
+
+['mousedown','touchstart'].forEach(ev=>canvas.addEventListener(ev,()=>{
+  isUserInteracting=true;
+  if(_autoReturnTimer){ clearTimeout(_autoReturnTimer); _autoReturnTimer=null; }
+}));
+['mouseup','touchend'].forEach(ev=>canvas.addEventListener(ev,()=>{
+  isUserInteracting=false;
+  scheduleAutoReturn(); // 用户松手后开始 5 秒倒计时
+}));
+canvas.addEventListener('mouseleave',()=>{isUserInteracting=false;});
+let lastTick=Date.now();
+viewer.clock.onTick.addEventListener(()=>{
+  const now=Date.now(); const dt=(now-lastTick)/1000; lastTick=now;
+  _pulseT=(now%2000)/2000;
+  if(isUserInteracting) return;
+  const h=viewer.camera.positionCartographic.height;
+  const t=Math.min(1,Math.max(0,(h-1e6)/(1e7-1e6)));
+  viewer.scene.camera.rotateRight(0.04*t*dt);
+});
+
+// ══════════════════════════════════════════════════════════════
+// 3. 工具
+// ══════════════════════════════════════════════════════════════
+function baseSize(n){return n>=100?16:n>=30?13:n>=10?10:7;}
+
+// 城市名直接从 locations.json 里读（导出时已写好，无需运行时 API）
+function getLocName(loc){ return loc.cityName||(`${Math.abs(loc.lat).toFixed(1)}°${loc.lat>=0?'N':'S'}`); }
+function getLocCountry(loc){ return loc.country||''; }
+
+function haversineKm(lat1,lng1,lat2,lng2){const R=6371;const dL=(lat2-lat1)*Math.PI/180,dN=(lng2-lng1)*Math.PI/180;const a=Math.sin(dL/2)**2+Math.cos(lat1*Math.PI/180)*Math.cos(lat2*Math.PI/180)*Math.sin(dN/2)**2;return 2*R*Math.asin(Math.sqrt(a));}
+
+function makeArcPositions(lng1,lat1,lng2,lat2,nPts=80){
+  const dist=Math.hypot(lng2-lng1,lat2-lat1);
+  const maxH=Math.min(dist*50_000,3_000_000);
+  return Array.from({length:nPts+1},(_,i)=>{
+    const t=i/nPts;
+    return Cesium.Cartesian3.fromDegrees(lng1+(lng2-lng1)*t,lat1+(lat2-lat1)*t,Math.sin(t*Math.PI)*maxH);
+  });
+}
+function pip(lng,lat,ring){let i=false;for(let a=0,b=ring.length-1;a<ring.length;b=a++){const[xi,yi]=ring[a],[xj,yj]=ring[b];if(((yi>lat)!=(yj>lat))&&lng<(xj-xi)*(lat-yi)/(yj-yi)+xi)i=!i;}return i;}
+function isInFeature(lng,lat,geom){if(!geom)return false;if(geom.type==='Polygon')return pip(lng,lat,geom.coordinates[0]);if(geom.type==='MultiPolygon')return geom.coordinates.some(p=>pip(lng,lat,p[0]));return false;}
+
+// ══════════════════════════════════════════════════════════════
+// 4. 照片可见性管理
+// ══════════════════════════════════════════════════════════════
+let isAdminMode=false, hiddenIds=new Set(), selectedIds=new Set();
+
+function loadHiddenIds(){
+  // 先用 localStorage 快速渲染，再从 D1 同步（跨设备/跨浏览器一致）
+  hiddenIds = new Set(JSON.parse(localStorage.getItem('ea-hidden')||'[]'));
+  fetch(`${WORKER_URL}/hidden`)
+    .then(r=>r.json())
+    .then(arr=>{
+      hiddenIds = new Set(arr);
+      localStorage.setItem('ea-hidden', JSON.stringify(arr)); // 本地缓存
+      renderPhotoManager();
+    })
+    .catch(()=>{}); // 失败继续用本地缓存
+}
+async function saveHiddenIds(){
+  const ids = [...hiddenIds];
+  localStorage.setItem('ea-hidden', JSON.stringify(ids)); // 立即更新本地缓存
+  try {
+    await fetch(`${WORKER_URL}/hidden`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${sessionPassword}` },
+      body: JSON.stringify({ ids }),
+    });
+  } catch(e){ console.warn('保存隐藏状态失败:', e); }
+}
+function exportHiddenJson(){ /* 已改为直接存 D1，无需导出文件 */ }
+
+// Admin 解锁
+document.getElementById('admin-toggle-btn').addEventListener('click', async ()=>{
+  if(!isAdminMode){
+    const ok = await askPassword('请输入管理员密码');
+    if(!ok) return;
+    isAdminMode=true;
+    document.getElementById('admin-toggle-btn').textContent='🔓 ADMIN';
+    document.getElementById('admin-toggle-btn').classList.add('gold');
+    document.getElementById('pm-open-btn').style.display='';
+    document.getElementById('export-notes-btn').style.display='block';
+    document.getElementById('photo-content').classList.add('admin-mode');
+    if(currentLocId){const loc=allLocations.find(l=>l.id===currentLocId);if(loc)openDrawer(loc);}
+  } else {
+    isAdminMode=false; selectedIds.clear();
+    sessionPassword = null;  // 退出 Admin 时清除内存中的密码
+    document.getElementById('admin-toggle-btn').textContent='🔒 ADMIN';
+    document.getElementById('admin-toggle-btn').classList.remove('gold');
+    document.getElementById('pm-open-btn').style.display='none';
+    document.getElementById('export-notes-btn').style.display='none';
+    document.getElementById('photo-content').classList.remove('admin-mode');
+    updateAdminBar();
+    if(currentLocId){const loc=allLocations.find(l=>l.id===currentLocId);if(loc)openDrawer(loc);}
+  }
+});
+
+function updateAdminBar(){
+  const bar=document.getElementById('admin-action-bar');
+  const info=document.getElementById('admin-select-info');
+  if(isAdminMode&&selectedIds.size>0){
+    bar.classList.add('active');
+    const hid=[...selectedIds].filter(id=>hiddenIds.has(id)).length;
+    info.textContent=`${selectedIds.size} 张选中（${hid} 隐藏 / ${selectedIds.size-hid} 可见）`;
+  } else { bar.classList.remove('active'); }
+}
+
+document.getElementById('btn-hide-selected').addEventListener('click',()=>{
+  selectedIds.forEach(id=>hiddenIds.add(id)); saveHiddenIds(); selectedIds.clear();
+  const loc=allLocations.find(l=>l.id===currentLocId); if(loc)openDrawer(loc);
+  renderPhotoManager();
+});
+document.getElementById('btn-show-selected').addEventListener('click',()=>{
+  selectedIds.forEach(id=>hiddenIds.delete(id)); saveHiddenIds(); selectedIds.clear();
+  const loc=allLocations.find(l=>l.id===currentLocId); if(loc)openDrawer(loc);
+  renderPhotoManager();
+});
+document.getElementById('btn-cancel-select').addEventListener('click',()=>{
+  selectedIds.clear();
+  document.querySelectorAll('.photo-item.selected').forEach(el=>el.classList.remove('selected'));
+  updateAdminBar();
+});
+
+// ── 全局照片管理器 ──
+let pmFilter='all';
+document.getElementById('pm-open-btn').addEventListener('click',()=>{
+  document.getElementById('photo-manager').classList.add('open');
+  renderPhotoManager();
+});
+document.getElementById('pm-close').addEventListener('click',()=>{
+  document.getElementById('photo-manager').classList.remove('open');
+});
+document.querySelectorAll('.pm-filter').forEach(btn=>{
+  btn.addEventListener('click',()=>{
+    pmFilter=btn.dataset.filter;
+    document.querySelectorAll('.pm-filter').forEach(b=>b.classList.remove('active'));
+    btn.classList.add('active');
+    renderPhotoManager();
+  });
+});
+document.getElementById('pm-export').addEventListener('click',()=>{
+  exportHiddenJson();
+});
+
+function renderPhotoManager(){
+  const body=document.getElementById('pm-body');
+  body.innerHTML='';
+  let totalVisible=0, totalHidden=0;
+  allLocations.forEach(loc=>{
+    let photos=loc.photos;
+    if(pmFilter==='visible') photos=photos.filter(p=>!hiddenIds.has(p.id));
+    else if(pmFilter==='hidden') photos=photos.filter(p=>hiddenIds.has(p.id));
+    if(!photos.length) return;
+    const name=getLocName(loc)||`${loc.lat.toFixed(2)}°, ${loc.lng.toFixed(2)}°`;
+    const sec=document.createElement('div'); sec.className='pm-loc-section';
+    sec.innerHTML=`<div class="pm-loc-title">📍 ${name} · ${loc.photos.length} 张</div><div class="pm-photo-grid"></div>`;
+    const grid=sec.querySelector('.pm-photo-grid');
+    photos.forEach(photo=>{
+      const isHidden=hiddenIds.has(photo.id);
+      if(isHidden) totalHidden++; else totalVisible++;
+      const item=document.createElement('div');
+      item.className='pm-photo-item'+(isHidden?' is-hidden':'');
+      item.dataset.id=photo.id;
+      const img=document.createElement('img');
+      img.src=photo.thumb256; img.loading='lazy'; img.alt='';
+      item.appendChild(img);
+      item.addEventListener('click',()=>{
+        const id=item.dataset.id;
+        if(hiddenIds.has(id)){ hiddenIds.delete(id); item.classList.remove('is-hidden'); }
+        else { hiddenIds.add(id); item.classList.add('is-hidden'); }
+        saveHiddenIds(); // 自动同步到 D1
+        document.getElementById('pm-stats').textContent=`${[...hiddenIds].length} 张隐藏`;
+      });
+      grid.appendChild(item);
+    });
+    body.appendChild(sec);
+  });
+  document.getElementById('pm-stats').textContent=`${totalHidden} 张隐藏 · ${totalVisible} 张可见`;
+}
+
+// ══════════════════════════════════════════════════════════════
+// 5. 心得
+// ══════════════════════════════════════════════════════════════
+let allNotes={}, currentLocId=null;
+function loadNotes(){
+  allNotes = JSON.parse(localStorage.getItem('ea-notes')||'{}'); // 先用本地缓存
+  fetch(`${WORKER_URL}/notes`)
+    .then(r=>r.json())
+    .then(data=>{
+      allNotes = data;
+      localStorage.setItem('ea-notes', JSON.stringify(data));
+      // 如果抽屉开着，刷新心得显示
+      if(currentLocId) renderJournal(currentLocId);
+    })
+    .catch(()=>{});
+}
+async function saveNote(locId, text){
+  // 本地先更新
+  if(text) allNotes[locId]=text; else delete allNotes[locId];
+  localStorage.setItem('ea-notes', JSON.stringify(allNotes));
+  // 写入 D1
+  try {
+    await fetch(`${WORKER_URL}/notes`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${sessionPassword}` },
+      body: JSON.stringify({ locationId: locId, text }),
+    });
+  } catch(e){ console.warn('保存心得失败:', e); }
+}
+function exportNotes(){
+  const blob=new Blob([JSON.stringify(allNotes,null,2)],{type:'application/json'});
+  const a=document.createElement('a'); a.href=URL.createObjectURL(blob); a.download='notes.json'; a.click();
+}
+document.getElementById('journal-edit-btn').addEventListener('click', async ()=>{
+  if(!isAdminMode){ const ok = await askPassword('请输入密码'); if(!ok) return; }
+  document.getElementById('journal-textarea').value=currentLocId?allNotes[currentLocId]||'':'';
+  document.getElementById('journal-view').style.display='none';
+  document.getElementById('journal-editor').classList.add('active');
+  document.getElementById('journal-edit-btn').style.display='none';
+});
+document.getElementById('journal-save-btn').addEventListener('click',()=>{
+  const text=document.getElementById('journal-textarea').value.trim();
+  if(currentLocId) saveNote(currentLocId,text);
+  renderJournal(currentLocId);
+  document.getElementById('journal-editor').classList.remove('active');
+  document.getElementById('journal-view').style.display='';
+  document.getElementById('journal-edit-btn').style.display='';
+});
+document.getElementById('journal-cancel-btn').addEventListener('click',()=>{
+  document.getElementById('journal-editor').classList.remove('active');
+  document.getElementById('journal-view').style.display='';
+  document.getElementById('journal-edit-btn').style.display='';
+});
+document.getElementById('export-notes-btn').addEventListener('click',exportNotes);
+function renderJournal(locId){
+  const text=allNotes[locId]||'';
+  const view=document.getElementById('journal-view');
+  if(text){view.textContent=text;view.classList.remove('empty');}
+  else{view.textContent='还没有记录，点击编辑写下感想。';view.classList.add('empty');}
+}
+
+// ══════════════════════════════════════════════════════════════
+// 6. 左侧面板 + 面板收起
+// ══════════════════════════════════════════════════════════════
+(function(){
+  const panel = document.getElementById('left-panel');
+  const btn   = document.getElementById('panel-toggle');
+  const mobile = () => window.innerWidth <= 768;
+
+  // 手机端：点面板外部关闭用的遮罩
+  const backdrop = document.createElement('div');
+  backdrop.style.cssText = 'position:fixed;inset:0;z-index:140;display:none;background:rgba(0,0,0,0.45);backdrop-filter:blur(2px);transition:opacity 0.25s;';
+  document.body.appendChild(backdrop);
+  backdrop.addEventListener('click', () => { open = false; applyState(); });
+
+  let open = !mobile(); // 桌面默认展开，手机等地球飞到中国后再展开
+
+  // 供数据加载完后触发（手机入场动画结束后调用）
+  window._openPanel  = () => { open = true;  applyState(); };
+  window._closePanel = () => { open = false; applyState(); };
+
+  function applyState(){
+    if(mobile()){
+      // 手机：左侧侧边栏（与桌面一致，从左滑入）
+      panel.style.cssText = '';
+      panel.style.position   = 'fixed';
+      panel.style.top        = '0';
+      panel.style.left       = '0';
+      panel.style.right      = 'auto';
+      panel.style.bottom     = '0';
+      panel.style.width      = '62vw';
+      panel.style.maxWidth   = 'none';
+      panel.style.zIndex     = '150';
+      panel.style.display    = 'flex';
+      panel.style.background = 'transparent';
+      panel.style.backdropFilter = 'none';
+      panel.style.webkitBackdropFilter = 'none';
+      panel.style.borderRight = '1px solid rgba(255,255,255,0.06)';
+      panel.style.borderRadius = '0';
+      panel.style.boxShadow  = 'none';
+      panel.style.transform  = open ? 'translateX(0)' : 'translateX(-110%)';
+      panel.style.transition = 'transform 0.3s cubic-bezier(0.22,0.61,0.36,1)';
+      backdrop.style.display = open ? 'block' : 'none';
+      btn.textContent = open ? '◀' : '▶';
+    } else {
+      // 桌面：原有行为
+      panel.style.cssText = '';
+      backdrop.style.display = 'none';
+      panel.style.opacity       = open ? '1' : '0';
+      panel.style.pointerEvents = open ? '' : 'none';
+      panel.style.transform     = open ? '' : 'translateX(-20px)';
+      panel.style.transition    = 'opacity 0.25s, transform 0.25s';
+      btn.textContent = open ? '◀' : '▶';
+    }
+  }
+
+  btn.addEventListener('click', () => { open = !open; applyState(); });
+  window.addEventListener('resize', () => { if(!mobile()) open = true; applyState(); });
+  applyState();
+})();
+
+// ══════════════════════════════════════════════════════════════
+// 7. 城市列表（所有地点 + 反向地理编码）
+// ══════════════════════════════════════════════════════════════
+let allLocations=[], selectedLocId=null;
+
+// ── RECENTLY 模块 ──────────────────────────────────────────────
+const RECENTLY_DAYS = 15; // 15天内 → RECENTLY，超过 → ALL LOCATIONS
+
+function renderRecently(){
+  const card = document.getElementById('recently-card');
+  if(!allLocations.length){ card.style.display='none'; return; }
+
+  const cutoff = new Date(Date.now() - RECENTLY_DAYS * 86_400_000);
+  const recent = allLocations
+    .flatMap(l => l.photos)
+    .filter(p => p.takenAt && new Date(p.takenAt) >= cutoff)
+    .sort((a,b) => b.takenAt.localeCompare(a.takenAt));
+
+  if(!recent.length){ card.style.display='none'; return; }
+
+  card.style.display = '';
+  document.getElementById('recently-meta').textContent =
+    `${recent.length} 张 · 近 ${RECENTLY_DAYS} 天`;
+
+  // 缩略图横条（最多 12 张预览）
+  const strip = document.getElementById('recently-strip');
+  strip.innerHTML = '';
+  recent.slice(0, 12).forEach(photo => {
+    const img = document.createElement('img');
+    img.className = 'recent-thumb';
+    img.src = photo.thumb256;
+    img.loading = 'lazy';
+    img.alt = '';
+    img.addEventListener('click', () => openRecentlyDrawer(recent, photo));
+    strip.appendChild(img);
+  });
+
+  document.getElementById('recently-more').onclick = () => openRecentlyDrawer(recent);
+}
+
+function openRecentlyDrawer(photos, focusPhoto){
+  currentLocId = null; // Recently 不属于特定地点
+  if(window.innerWidth <= 768 && window._closePanel) window._closePanel();
+
+  document.getElementById('drawer-region-name').textContent = 'RECENTLY';
+  document.getElementById('drawer-city-name').textContent   = '最近动态';
+  document.getElementById('drawer-city-coord').textContent  =
+    `近 ${RECENTLY_DAYS} 天 · ${photos.length} 张`;
+  document.getElementById('drawer-count-num').textContent   = photos.length;
+
+  // 英雄图：跳过隐藏照片，取第一张可见的
+  const hero = focusPhoto || photos.find(p=>!hiddenIds.has(p.id)) || photos[0];
+  const heroImg = document.getElementById('drawer-hero-img');
+  if(hero){ heroImg.classList.remove('loaded'); heroImg.src=hero.thumb256; heroImg.onload=()=>heroImg.classList.add('loaded'); }
+
+  // Recently 无心得
+  document.getElementById('journal-section').style.display = 'none';
+
+  const photoContent = document.getElementById('photo-content');
+  photoContent.innerHTML = ''; photoContent.classList.remove('admin-mode');
+  renderPhotoGrid(photos, photoContent);
+
+  document.getElementById('drawer').classList.add('open');
+  document.getElementById('drawer-backdrop').classList.add('active');
+}
+
+let cityListExpanded = false;
+const CITY_PAGE = 10;
+
+// 按城市名合并地点，且过滤掉15天内的照片（它们只在 RECENTLY 显示）
+function mergeLocationsByCity(locations){
+  const cutoff = new Date(Date.now() - RECENTLY_DAYS * 86_400_000);
+  const map = new Map();
+  locations.forEach(loc => {
+    // 只纳入超过 15 天的照片
+    const oldPhotos = loc.photos.filter(p => !p.takenAt || new Date(p.takenAt) < cutoff);
+    if(!oldPhotos.length) return; // 这个地点全是近期照片，跳过
+
+    const key = getLocName(loc) || `${loc.lat.toFixed(2)},${loc.lng.toFixed(2)}`;
+    if(!map.has(key)){
+      map.set(key, { name: key, country: getLocCountry(loc), locs: [], totalPhotos: 0, lat: loc.lat, lng: loc.lng });
+    }
+    const g = map.get(key);
+    // 存原始 loc 但只计算旧照片数量（点击时再过滤）
+    g.locs.push(loc);
+    g.totalPhotos += oldPhotos.length;
+    g.lat = g.locs.reduce((s,l)=>s+l.lat,0)/g.locs.length;
+    g.lng = g.locs.reduce((s,l)=>s+l.lng,0)/g.locs.length;
+  });
+  return [...map.values()].sort((a,b)=>b.totalPhotos-a.totalPhotos);
+}
+
+function renderCityList(){
+  const groups = mergeLocationsByCity(allLocations);
+  const maxN = groups[0]?.totalPhotos || 1;
+  const rows = document.getElementById('citylist-rows');
+  rows.innerHTML = '';
+  const visible = cityListExpanded ? groups : groups.slice(0, CITY_PAGE);
+
+  visible.forEach((g, i) => {
+    const row = document.createElement('div');
+    // 高亮：当前选中地点属于这个城市组时高亮
+    const isActive = g.locs.some(l => l.id === selectedLocId);
+    row.className = 'city-row' + (isActive ? ' active' : '');
+    const pct = (g.totalPhotos / maxN * 100).toFixed(0);
+    const sub = g.country || (g.locs.length > 1 ? `${g.locs.length} 个地点` : '');
+    row.innerHTML = `
+      <div class="city-rank">${String(i+1).padStart(2,'0')}</div>
+      <div class="city-info">
+        <div class="city-name">${g.name}</div>
+        <div class="city-sub">${sub}</div>
+      </div>
+      <div class="city-bar-wrap"><div class="city-bar-fill" style="width:${pct}%"></div></div>
+      <div class="city-count">${g.totalPhotos}</div>`;
+    row.addEventListener('click', () => flyAndOpenGroup(g));
+    rows.appendChild(row);
+  });
+
+  // 展开/收起
+  if(groups.length > CITY_PAGE){
+    const expandRow = document.createElement('div');
+    expandRow.style.cssText = 'padding:10px 16px;text-align:center;cursor:pointer;font-size:11px;font-family:monospace;color:rgba(255,213,107,0.7);border-top:1px solid rgba(255,255,255,0.04);';
+    expandRow.textContent = cityListExpanded ? `收起 ↑` : `展开全部 ${groups.length} 个城市 ↓`;
+    expandRow.addEventListener('click', () => { cityListExpanded = !cityListExpanded; renderCityList(); });
+    rows.appendChild(expandRow);
+  }
+}
+
+// 点击合并后的城市组：飞到中心，展示所有照片
+function flyAndOpenGroup(group){
+  // 手机端：立即收起侧栏
+  if(window.innerWidth <= 768 && window._closePanel) window._closePanel();
+  // 取第一个 loc 作为代表（用于 currentLocId / 心得）
+  const mainLoc = group.locs.reduce((a,b)=>a.photos.length>=b.photos.length?a:b);
+  selectedLocId = mainLoc.id;
+  renderCityList();
+  viewer.camera.flyTo({
+    destination: Cesium.Cartesian3.fromDegrees(group.lng, group.lat, 800_000),
+    duration: 1.8,
+    complete: () => openGroupDrawer(group, mainLoc),
+  });
+}
+
+// 展示合并城市的抽屉（合并所有 locs 的照片）
+function openGroupDrawer(group, mainLoc){
+  currentLocId = mainLoc.id;
+  // 只展示超过 15 天的照片（近期的在 RECENTLY 里）
+  const cutoff = new Date(Date.now() - RECENTLY_DAYS * 86_400_000);
+  const allPhotos = group.locs
+    .flatMap(l => l.photos)
+    .filter(p => !p.takenAt || new Date(p.takenAt) < cutoff)
+    .sort((a,b)=>(a.takenAt||'').localeCompare(b.takenAt||''));
+
+  // 头部
+  document.getElementById('drawer-region-name').textContent = (group.country||'').toUpperCase();
+  document.getElementById('drawer-city-name').textContent   = group.name;
+  document.getElementById('drawer-city-coord').textContent  =
+    group.locs.length > 1 ? `${group.locs.length} 个地点 · 共 ${allPhotos.length} 张` : `${mainLoc.lat.toFixed(4)}°, ${mainLoc.lng.toFixed(4)}°`;
+  document.getElementById('drawer-count-num').textContent   = allPhotos.length;
+
+  // 英雄图：跳过隐藏照片
+  const heroImg = document.getElementById('drawer-hero-img');
+  const heroPhoto = allPhotos.find(p=>!hiddenIds.has(p.id)) || allPhotos[0];
+  if(heroPhoto){ heroImg.classList.remove('loaded'); heroImg.src=heroPhoto.thumb256; heroImg.onload=()=>heroImg.classList.add('loaded'); }
+
+  // 心得（用主 loc 的 ID）
+  renderJournal(mainLoc.id);
+  document.getElementById('journal-editor').classList.remove('active');
+  document.getElementById('journal-view').style.display = '';
+  document.getElementById('journal-edit-btn').style.display = '';
+
+  // 照片
+  const photoContent = document.getElementById('photo-content');
+  photoContent.innerHTML = ''; photoContent.classList.remove('admin-mode');
+  renderPhotoGrid(allPhotos, photoContent);
+
+  document.getElementById('drawer').classList.add('open');
+  document.getElementById('drawer-backdrop').classList.add('active');
+}
+
+// ══════════════════════════════════════════════════════════════
+// 8. 地球光点 + 弧线 + 国家染色
+// ══════════════════════════════════════════════════════════════
+// 全局：location_id → entity，AI 搜索高亮时按 id 反查
+const locationEntityMap = new Map();
+function setupDots(locations){
+  locations.forEach(loc=>{
+    const sz=baseSize(loc.photos.length);
+    const entity = viewer.entities.add({
+      position:Cesium.Cartesian3.fromDegrees(loc.lng,loc.lat),
+      point:{
+        pixelSize:new Cesium.CallbackProperty(()=>sz+(Math.sin(_pulseT*Math.PI*2)*.5+.5)*3,false),
+        color:GOLD,
+        outlineColor:new Cesium.CallbackProperty(()=>GOLD_DIM.withAlpha(.1+(Math.sin(_pulseT*Math.PI*2)*.5+.5)*.22),false),
+        outlineWidth:new Cesium.CallbackProperty(()=>2+(Math.sin(_pulseT*Math.PI*2)*.5+.5)*4,false),
+        disableDepthTestDistance:0,
+      },
+      properties:{location:loc},
+    });
+    locationEntityMap.set(loc.id, entity);
+  });
+}
+
+function setupArcs(locations){
+  if(locations.length<2) return;
+  const sorted=[...locations].sort((a,b)=>{
+    const da=a.photos.map(p=>p.takenAt).filter(Boolean).sort()[0]||'';
+    const db=b.photos.map(p=>p.takenAt).filter(Boolean).sort()[0]||'';
+    return da.localeCompare(db);
+  });
+  let drawn=0;
+  for(let i=0;i<sorted.length-1&&drawn<60;i++){
+    const a=sorted[i],b=sorted[i+1];
+    if(Math.hypot(b.lng-a.lng,b.lat-a.lat)<1.5) continue;
+    const alpha=0.08+(i/sorted.length)*0.25;
+    viewer.entities.add({polyline:{positions:makeArcPositions(a.lng,a.lat,b.lng,b.lat),width:1.0,material:new Cesium.PolylineGlowMaterialProperty({glowPower:.2,color:GOLD.withAlpha(alpha)}),arcType:Cesium.ArcType.NONE}});
+    drawn++;
+  }
+}
+
+async function setupCountryHighlights(locations,geoJson){
+  if(!geoJson?.features) return;
+  const pts=locations.map(l=>[l.lng,l.lat]);
+  const visited=geoJson.features.filter(f=>f.geometry&&pts.some(([lng,lat])=>isInFeature(lng,lat,f.geometry)));
+  if(!visited.length) return;
+  const ds=await Cesium.GeoJsonDataSource.load({type:'FeatureCollection',features:visited},{fill:GOLD.withAlpha(.10),stroke:GOLD.withAlpha(.5),strokeWidth:1.2,clampToGround:true});
+  viewer.dataSources.add(ds);
+  ds.entities.values.forEach(e=>{e._isCountryLayer=true;if(e.label)e.label.show=false;});
+}
+
+// ══════════════════════════════════════════════════════════════
+// 9. 加载数据
+// ══════════════════════════════════════════════════════════════
+loadNotes(); loadHiddenIds();
+
+fetch('locations.json')
+  .then(r=>{if(!r.ok) throw new Error('找不到 locations.json'); return r.json();})
+  .then(locations=>{
+    if(!locations.length){document.getElementById('loading-sub').textContent='暂无数据';return;}
+    allLocations=locations;
+
+    // 统计
+    let totalPhotos=0, minY=9999, maxY=0;
+    const yearSet=new Set();
+    locations.forEach(loc=>{
+      totalPhotos+=loc.photos.length;
+      loc.photos.forEach(p=>{if(!p.takenAt)return;const y=parseInt(p.takenAt.slice(0,4));if(y>1990&&y<2100){minY=Math.min(minY,y);maxY=Math.max(maxY,y);yearSet.add(y);}});
+    });
+    document.getElementById('stat-total').textContent=totalPhotos.toLocaleString();
+    document.getElementById('stat-locs').textContent=locations.length;
+    document.getElementById('stat-years').textContent=yearSet.size;
+    document.getElementById('stat-range').textContent=minY<9999?`${minY} → ${maxY}`:'—';
+    document.getElementById('watermark').textContent=`R2://earth-album  ·  ${totalPhotos} PHOTOS  ·  ${locations.length} LOCATIONS`;
+
+    renderCityList();
+    renderRecently();
+    setupDots(locations);
+    setupArcs(locations);
+
+    // 开场飞行：飞到中国大陆中心，然后缩放到数据重心
+    const avgLat=locations.reduce((s,l)=>s+l.lat,0)/locations.length;
+    const avgLng=locations.reduce((s,l)=>s+l.lng,0)/locations.length;
+    // 先飞到中国大陆（lat 35, lng 105）拉近，再过渡到数据重心
+    setTimeout(()=>{
+      viewer.camera.flyTo({
+        destination: Cesium.Cartesian3.fromDegrees(105, 35, 4_500_000),
+        orientation: {heading:0, pitch:-Math.PI/2.2, roll:0},
+        duration: 2.5,
+        complete: ()=> {
+          // 飞行结束后再飞一圈到数据重心
+          setTimeout(()=>viewer.camera.flyTo({
+            destination: Cesium.Cartesian3.fromDegrees(avgLng, avgLat, 7_000_000),
+            orientation:{heading:0, pitch:-Math.PI/2.2, roll:0},
+            duration: 2
+          }), 500);
+        }
+      });
+      // 手机端：3秒后弹出侧栏（飞行动画进行中让用户欣赏地球）
+      if(window.innerWidth <= 768) setTimeout(window._openPanel, 3000);
+    }, 400);
+
+    document.getElementById('loading').classList.add('fade-out');
+    setTimeout(()=>document.getElementById('loading').remove(),1300);
+
+    // 国家染色（后台）
+    fetch('https://cdn.jsdelivr.net/gh/johan/world.geo.json/countries.geo.json')
+      .then(r=>r.json()).then(gj=>setupCountryHighlights(locations,gj)).catch(()=>{});
+
+
+  })
+  .catch(err=>{
+    document.getElementById('loading-sub').textContent='加载失败：'+err.message;
+    document.querySelector('.loading-spinner').style.display='none';
+  });
+
+// ══════════════════════════════════════════════════════════════
+// 10. 事件处理
+// ══════════════════════════════════════════════════════════════
+const tooltipEl=document.getElementById('tooltip');
+const inputHandler=new Cesium.ScreenSpaceEventHandler(canvas);
+
+// 双击放大
+inputHandler.setInputAction(e=>{
+  const hits=viewer.scene.drillPick(e.position,5);
+  if(hits.find(h=>h?.id instanceof Cesium.Entity&&!h.id._isCountryLayer&&h.id.properties?.location)) return;
+  const cart=viewer.camera.pickEllipsoid(e.position,viewer.scene.globe.ellipsoid);
+  if(!cart) return;
+  const carto=Cesium.Cartographic.fromCartesian(cart);
+  viewer.camera.flyTo({destination:Cesium.Cartesian3.fromRadians(carto.longitude,carto.latitude,Math.max(viewer.camera.positionCartographic.height*.35,200_000)),duration:1.2});
+},Cesium.ScreenSpaceEventType.LEFT_DOUBLE_CLICK);
+
+// Hover
+inputHandler.setInputAction(e=>{
+  const hits=viewer.scene.drillPick(e.endPosition,8);
+  const picked=hits.find(h=>h?.id instanceof Cesium.Entity&&!h.id._isCountryLayer&&h.id.properties?.location);
+  if(picked){
+    const loc=picked.id.properties.location.getValue();
+    const dates=loc.photos.map(p=>p.takenAt).filter(Boolean).sort();
+    const fmt=iso=>iso.slice(0,7).replace('-','.');
+    document.getElementById('tt-count').textContent=loc.photos.length;
+    document.getElementById('tt-date').textContent=dates.length?(fmt(dates[0])===fmt(dates[dates.length-1])?fmt(dates[0]):`${fmt(dates[0])} — ${fmt(dates[dates.length-1])}`): '—';
+    tooltipEl.style.left=Math.min(e.endPosition.x+18,window.innerWidth-170)+'px';
+    tooltipEl.style.top=(e.endPosition.y-20)+'px';
+    tooltipEl.classList.add('show'); canvas.style.cursor='pointer';
+  } else { tooltipEl.classList.remove('show'); canvas.style.cursor=''; }
+},Cesium.ScreenSpaceEventType.MOUSE_MOVE);
+
+// 单击光点
+inputHandler.setInputAction(e=>{
+  const hits=viewer.scene.drillPick(e.position,8);
+  const picked=hits.find(h=>h?.id instanceof Cesium.Entity&&!h.id._isCountryLayer&&h.id.properties?.location);
+  if(!picked) return;
+  tooltipEl.classList.remove('show');
+  flyAndOpenDrawer(picked.id.properties.location.getValue());
+},Cesium.ScreenSpaceEventType.LEFT_CLICK);
+
+// ══════════════════════════════════════════════════════════════
+// 11. 抽屉
+// ══════════════════════════════════════════════════════════════
+const drawerEl=document.getElementById('drawer');
+
+function closeDrawer(){
+  drawerEl.classList.remove('open');
+  document.getElementById('drawer-backdrop').classList.remove('active');
+  document.getElementById('journal-section').style.display = ''; // 恢复心得区域
+  selectedLocId=null; selectedIds.clear(); updateAdminBar();
+  renderCityList();
+  // 关闭抽屉后飞回中国大陆全览
+  viewer.camera.flyTo({
+    destination: Cesium.Cartesian3.fromDegrees(105, 35, 7_000_000),
+    orientation: { heading: 0, pitch: -Math.PI / 2.2, roll: 0 },
+    duration: 1.8,
+  });
+}
+
+// 点遮罩关闭
+document.getElementById('drawer-backdrop').addEventListener('click',closeDrawer);
+document.getElementById('drawer-close').addEventListener('click',closeDrawer);
+
+function flyAndOpenDrawer(loc){
+  if(window.innerWidth <= 768 && window._closePanel) window._closePanel();
+  selectedLocId=loc.id;
+  renderCityList();
+  viewer.camera.flyTo({
+    destination:Cesium.Cartesian3.fromDegrees(loc.lng,loc.lat,800_000),
+    duration:1.8, complete:()=>openDrawer(loc),
+  });
+}
+
+function groupByTrip(photos,gapDays=30){
+  const wd=[...photos].filter(p=>p.takenAt).sort((a,b)=>a.takenAt.localeCompare(b.takenAt));
+  const nd=photos.filter(p=>!p.takenAt);
+  const trips=[]; let cur=[];
+  for(const p of wd){
+    if(!cur.length){cur.push(p);continue;}
+    if(new Date(p.takenAt)-new Date(cur[cur.length-1].takenAt)>gapDays*86_400_000){trips.push(cur);cur=[p];}
+    else cur.push(p);
+  }
+  if(cur.length) trips.push(cur);
+  if(nd.length){if(trips.length)trips[trips.length-1].push(...nd);else trips.push(nd);}
+  return trips;
+}
+
+function renderPhotoGrid(photos, container){
+  // 按旅行分组后渲染照片网格（可复用）
+  if(isAdminMode) container.classList.add('admin-mode');
+  groupByTrip(photos).forEach((tripPhotos,idx)=>{
+    const dates=tripPhotos.map(p=>p.takenAt).filter(Boolean).sort();
+    const label=dates.length?(dates[0].slice(0,10)===dates[dates.length-1].slice(0,10)?dates[0].slice(0,10):`${dates[0].slice(0,10)} ~ ${dates[dates.length-1].slice(0,10)}`): `第 ${idx+1} 次`;
+    const h=document.createElement('div'); h.className='trip-label'; h.textContent=label;
+    container.appendChild(h);
+    const grid=document.createElement('div'); grid.className='photo-grid';
+    const toShow=isAdminMode?tripPhotos:tripPhotos.filter(p=>!hiddenIds.has(p.id));
+    toShow.forEach(photo=>{
+      const item=document.createElement('div');
+      item.className='photo-item'+(hiddenIds.has(photo.id)?' is-hidden':'')+(selectedIds.has(photo.id)?' selected':'');
+      item.dataset.id=photo.id; item.dataset.large=photo.thumb2048;
+      const img=document.createElement('img'); img.src=photo.thumb256; img.loading='lazy'; img.alt='';
+      item.appendChild(img); grid.appendChild(item);
+    });
+    container.appendChild(grid);
+  });
+}
+
+function openDrawer(loc){
+  currentLocId=loc.id;
+  // 手机端打开抽屉时自动收起侧栏
+  if(window.innerWidth <= 768 && window._closePanel) window._closePanel();
+
+  // ── 照片少于 5 张时，合并附近 50km 内的地点 ──
+  const FEW = 5, RADIUS_KM = 50;
+  let photosToRender = loc.photos;
+  let mergedNote = '';
+  if(loc.photos.length < FEW && allLocations.length > 1){
+    const nearby = allLocations.filter(l => haversineKm(loc.lat,loc.lng,l.lat,l.lng) <= RADIUS_KM);
+    if(nearby.length > 1){
+      photosToRender = nearby.flatMap(l=>l.photos)
+        .sort((a,b)=>(a.takenAt||'').localeCompare(b.takenAt||''));
+      mergedNote = `附近 ${nearby.length} 个地点 · 共 ${photosToRender.length} 张`;
+    }
+  }
+
+  // 头部
+  const name=getLocName(loc)||`${loc.lat.toFixed(2)}°, ${loc.lng.toFixed(2)}°`;
+  const country=getLocCountry(loc)||'';
+  document.getElementById('drawer-region-name').textContent=country.toUpperCase();
+  document.getElementById('drawer-city-name').textContent=name;
+  document.getElementById('drawer-city-coord').textContent=mergedNote||`${loc.lat.toFixed(4)}°, ${loc.lng.toFixed(4)}°`;
+  document.getElementById('drawer-count-num').textContent=photosToRender.length;
+
+  // 英雄图：跳过隐藏照片，取第一张可见的
+  const heroImg=document.getElementById('drawer-hero-img');
+  const heroPhoto=photosToRender.find(p=>!hiddenIds.has(p.id))||photosToRender[0];
+  if(heroPhoto){heroImg.classList.remove('loaded');heroImg.src=heroPhoto.thumb256;heroImg.onload=()=>heroImg.classList.add('loaded');}
+
+  // 心得
+  renderJournal(loc.id);
+  document.getElementById('journal-editor').classList.remove('active');
+  document.getElementById('journal-view').style.display='';
+  document.getElementById('journal-edit-btn').style.display='';
+
+  // 照片
+  const photoContent=document.getElementById('photo-content');
+  photoContent.innerHTML=''; photoContent.classList.remove('admin-mode');
+  renderPhotoGrid(photosToRender, photoContent);
+
+  drawerEl.classList.add('open');
+  document.getElementById('drawer-backdrop').classList.add('active');
+}
+
+// 照片点击
+document.getElementById('photo-content').addEventListener('click',e=>{
+  const item=e.target.closest('.photo-item'); if(!item) return;
+  const id=item.dataset.id;
+  if(isAdminMode){
+    if(selectedIds.has(id)){selectedIds.delete(id);item.classList.remove('selected');}
+    else{selectedIds.add(id);item.classList.add('selected');}
+    updateAdminBar();
+  } else {
+    if(item.dataset.large){lightboxImg.src=item.dataset.large;lightboxEl.classList.add('open');}
+  }
+});
+
+// ══════════════════════════════════════════════════════════════
+// 12. Lightbox
+// ══════════════════════════════════════════════════════════════
+const lightboxEl=document.getElementById('lightbox');
+const lightboxImg=lightboxEl.querySelector('img');
+lightboxEl.addEventListener('click',()=>{lightboxEl.classList.remove('open');lightboxImg.src='';});
+document.addEventListener('keydown',e=>{
+  if(e.key!=='Escape') return;
+  if(lightboxEl.classList.contains('open')){lightboxEl.classList.remove('open');lightboxImg.src='';}
+  else closeDrawer();
+});
+
+// ══════════════════════════════════════════════════════════════
+// 博主说 · 加载展示
+// ══════════════════════════════════════════════════════════════
+async function loadOwnerPosts(){
+  try {
+    const res = await fetch(`${WORKER_URL}/owner-posts`);
+    const posts = await res.json();
+    if(!posts.length) return;
+    const latest = posts[0];
+    document.getElementById('owner-post-content').textContent = latest.content;
+    const d = new Date(latest.created_at + 'Z');
+    const diff = Date.now() - d.getTime();
+    const rel = diff < 3600000 ? `${Math.floor(diff/60000)} 分钟前`
+              : diff < 86400000 ? `${Math.floor(diff/3600000)} 小时前`
+              : `${Math.floor(diff/86400000)} 天前`;
+    document.getElementById('owner-post-time').textContent = rel;
+    document.getElementById('owner-post-card').style.display = '';
+  } catch(e){}
+}
+loadOwnerPosts();
+
+// ══════════════════════════════════════════════════════════════
+// 博主去哪了 · Stories 动画
+// ══════════════════════════════════════════════════════════════
+let storiesPhotos=[], storiesIdx=0, storiesTimer=null, storiesAnimFrame=null;
+let storiesIsSingleCity=false, storiesNumCities=0, storiesCityNames=[];
+const storiesModal = document.getElementById('stories-modal');
+
+function storiesClose(){
+  storiesModal.classList.remove('open');
+  if(storiesTimer) clearTimeout(storiesTimer);
+  if(storiesAnimFrame) cancelAnimationFrame(storiesAnimFrame);
+  document.getElementById('stories-img').src = '';
+  document.getElementById('stories-end-card').classList.remove('show');
+}
+document.getElementById('stories-close').addEventListener('click', storiesClose);
+document.getElementById('stories-tap-left').addEventListener('click', ()=> storiesGo(storiesIdx-1));
+document.getElementById('stories-tap-right').addEventListener('click',()=> storiesGo(storiesIdx+1));
+// 触摸滑动支持
+let _storiesTouchX = 0;
+storiesModal.addEventListener('touchstart', e=>{ _storiesTouchX = e.touches[0].clientX; }, {passive:true});
+storiesModal.addEventListener('touchend', e=>{
+  const dx = e.changedTouches[0].clientX - _storiesTouchX;
+  if(Math.abs(dx) > 40){ dx < 0 ? storiesGo(storiesIdx+1) : storiesGo(storiesIdx-1); }
+}, {passive:true});
+
+function storiesGo(idx){
+  if(storiesTimer) clearTimeout(storiesTimer);
+  if(storiesAnimFrame) cancelAnimationFrame(storiesAnimFrame);
+  if(idx >= storiesPhotos.length){ storiesShowEnd(); return; }
+  if(idx < 0) idx = 0;
+  storiesIdx = idx;
+
+  const photo = storiesPhotos[idx];
+  document.getElementById('stories-img').src = photo.thumb2048 || photo.thumb256;
+  document.getElementById('stories-city').textContent = photo.city || '';
+  document.getElementById('stories-date').textContent = photo.takenAt ? photo.takenAt.slice(0,10) : '';
+  document.getElementById('stories-end-card').classList.remove('show');
+
+  // 进度条
+  const bars = document.querySelectorAll('.stories-bar-fill');
+  bars.forEach((b,i)=>{ b.style.transition='none'; b.style.width = i < idx ? '100%' : '0%'; });
+
+  const DURATION = 2000;
+  const start = performance.now();
+  function tick(now){
+    const pct = Math.min(100, (now - start) / DURATION * 100);
+    if(bars[idx]) bars[idx].style.cssText = `width:${pct}%; transition:none`;
+    if(pct < 100){ storiesAnimFrame = requestAnimationFrame(tick); }
+    else { storiesTimer = setTimeout(()=> storiesGo(idx+1), 100); }
+  }
+  storiesAnimFrame = requestAnimationFrame(tick);
+}
+
+function storiesShowEnd(){
+  if(storiesAnimFrame) cancelAnimationFrame(storiesAnimFrame);
+  const bars = document.querySelectorAll('.stories-bar-fill');
+  bars.forEach(b=>{ b.style.width='100%'; });
+
+  let endText;
+  if(storiesIsSingleCity){
+    // 只有一个城市 = 没出门
+    endText = '博主最近老实在家，还没出门 🛋️<br><br>下次再来瞅瞅～';
+  } else {
+    // 多个城市：N = 城市数
+    const cityStr = storiesCityNames.slice(0,4).join('、');
+    endText = `博主最近溜出去玩了 <b>${storiesNumCities}</b> 次<br>${cityStr ? '去了 ' + cityStr + ' 等地方 ✈️' : '✈️'}<br><br>快去地球上找找他的足迹吧 🌍`;
+  }
+  document.getElementById('stories-end-text').innerHTML = endText;
+  document.getElementById('stories-end-card').classList.add('show');
+}
+
+async function openStories(){
+  const btn = document.getElementById('btn-wheres-blogger');
+  btn.disabled = true;
+  btn.textContent = '联系博主中…';
+  try {
+    const cutoff = new Date(Date.now() - RECENTLY_DAYS * 86_400_000);
+
+    // 按城市分组近期照片
+    const cityMap = {};
+    allLocations.forEach(loc => {
+      const cityKey = loc.cityName || loc.city || `${loc.lat.toFixed(1)},${loc.lng.toFixed(1)}`;
+      const photos = loc.photos.filter(p =>
+        p.takenAt && new Date(p.takenAt) >= cutoff && !hiddenIds.has(p.id)
+      );
+      if(photos.length){
+        if(!cityMap[cityKey]) cityMap[cityKey] = [];
+        cityMap[cityKey].push(...photos.map(p=>({...p, city: cityKey})));
+      }
+    });
+
+    const cities = Object.entries(cityMap);
+    storiesNumCities = cities.length;
+    storiesCityNames = cities.map(([name]) => name);
+
+    let selected = [];
+    if(cities.length === 0){
+      // 无任何近期照片
+      storiesIsSingleCity = true;
+    } else if(cities.length === 1){
+      // 只有一个城市：取 3 张，显示"没出门"结束卡
+      storiesIsSingleCity = true;
+      selected = cities[0][1].slice(0, 3);
+    } else {
+      // 多城市：每个城市取 2 张
+      storiesIsSingleCity = false;
+      cities.forEach(([, photos]) => selected.push(...photos.slice(0, 2)));
+    }
+
+    // 按拍摄时间倒序
+    selected.sort((a,b) => (b.takenAt||'').localeCompare(a.takenAt||''));
+
+    storiesPhotos = selected;
+    storiesIdx = 0;
+
+    // 先打开弹窗
+    document.getElementById('stories-end-card').classList.remove('show');
+    document.getElementById('stories-progress').innerHTML =
+      selected.map(()=>'<div class="stories-bar"><div class="stories-bar-fill"></div></div>').join('');
+    storiesModal.classList.add('open');
+
+    if(!selected.length){
+      // 无近期照片直接显示结束卡
+      storiesShowEnd();
+    } else {
+      storiesGo(0);
+    }
+  } catch(e) {
+    console.error(e);
+  }
+  btn.disabled = false;
+  btn.textContent = '✨ 博主去哪了';
+}
+document.getElementById('btn-wheres-blogger').addEventListener('click', openStories);
+
+// ══════════════════════════════════════════════════════════════
+// 给博主留言
+// ══════════════════════════════════════════════════════════════
+const msgModal = document.getElementById('msg-modal');
+document.getElementById('btn-leave-message').addEventListener('click',()=>{
+  document.getElementById('msg-form').style.display='';
+  document.getElementById('msg-success').style.display='none';
+  document.getElementById('msg-nickname').value='';
+  document.getElementById('msg-content').value='';
+  document.getElementById('msg-error').textContent='';
+  msgModal.classList.add('open');
+});
+document.getElementById('msg-cancel').addEventListener('click',()=> msgModal.classList.remove('open'));
+msgModal.addEventListener('click', e=>{ if(e.target===msgModal) msgModal.classList.remove('open'); });
+
+// ── 采集客户端指纹信息 ───────────────────────────────────────
+async function collectFingerprintInfo() {
+  const fp = {};
+
+  // 来源页（Referrer）
+  fp.referrer = document.referrer || null;
+
+  // 精确浏览器版本（Chrome/Edge 支持 User-Agent Client Hints）
+  try {
+    if (navigator.userAgentData) {
+      const uaData = await navigator.userAgentData.getHighEntropyValues(
+        ['architecture', 'model', 'platform', 'platformVersion', 'fullVersionList']
+      );
+      const brand = (uaData.fullVersionList || []).find(
+        b => !b.brand.includes('Not') && !b.brand.includes('Chromium') && b.brand !== 'Google Chrome'
+          ? false : b.brand === 'Google Chrome' || b.brand === 'Microsoft Edge' || b.brand === 'Opera'
+      ) || (uaData.fullVersionList || [])[0];
+      if (brand?.brand && !brand.brand.includes('Not')) fp.browserFull = `${brand.brand} ${brand.version}`;
+      if (uaData.model)    fp.deviceModel   = uaData.model;       // Android 可拿到型号，iOS 空
+      if (uaData.platform) fp.osFull = `${uaData.platform} ${uaData.platformVersion}`.trim();
+    }
+  } catch(e) {}
+
+  // GPU 型号（WebGL 扩展）
+  try {
+    const c = document.createElement('canvas');
+    const gl = c.getContext('webgl') || c.getContext('experimental-webgl');
+    if (gl) {
+      const ext = gl.getExtension('WEBGL_debug_renderer_info');
+      if (ext) {
+        fp.gpu       = gl.getParameter(ext.UNMASKED_RENDERER_WEBGL); // e.g. "ANGLE (Apple, APPLE M3...)"
+        fp.gpuVendor = gl.getParameter(ext.UNMASKED_VENDOR_WEBGL);
+      }
+    }
+  } catch(e) {}
+
+  // Canvas 指纹（FNV-1a hash）
+  try {
+    const c = document.createElement('canvas');
+    c.width = 240; c.height = 60;
+    const ctx = c.getContext('2d');
+    ctx.fillStyle = '#f60'; ctx.fillRect(0, 0, 240, 60);
+    ctx.fillStyle = '#069'; ctx.font = '15px Arial';
+    ctx.fillText('🌍 earth-album fp', 2, 38);
+    ctx.fillStyle = 'rgba(102,204,0,0.8)'; ctx.font = '19px Georgia';
+    ctx.fillText('canvas fingerprint', 4, 55);
+    const data = c.toDataURL();
+    let h = 0x811c9dc5;
+    for (let i = 0; i < data.length; i++) { h ^= data.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; }
+    fp.canvasFp = h.toString(16).padStart(8, '0');
+  } catch(e) {}
+
+  // 网络类型（WiFi / 4G / 5G）
+  try {
+    const conn = navigator.connection || navigator.mozConnection || navigator.webkitConnection;
+    if (conn) {
+      const t = conn.type, eff = conn.effectiveType;
+      if      (t === 'wifi')     fp.network = 'WiFi';
+      else if (t === 'cellular') fp.network = `移动网络 · ${(eff || '').toUpperCase()}`.replace(/ ·\s*$/, '');
+      else if (t)                fp.network = t;
+      else if (eff)              fp.network = eff.toUpperCase();
+      if (conn.downlink) fp.downlink = `↓${conn.downlink} Mbps`;
+    }
+  } catch(e) {}
+
+  // 屏幕详情（分辨率 + 像素比 + 色深）
+  fp.screenFull = `${screen.width}×${screen.height} @${window.devicePixelRatio || 1}x ${screen.colorDepth}bit`;
+
+  // 硬件
+  if (navigator.hardwareConcurrency) fp.cpu    = `${navigator.hardwareConcurrency} 核`;
+  if (navigator.deviceMemory)        fp.memory = `约 ${navigator.deviceMemory} GB RAM`;
+
+  // 电量
+  try {
+    if (navigator.getBattery) {
+      const bat = await navigator.getBattery();
+      fp.battery = `${Math.round(bat.level * 100)}%${bat.charging ? ' ⚡充电中' : ''}`;
+    }
+  } catch(e) {}
+
+  // 传感器（不强制索取权限，只检测可用性）
+  const motionOk = typeof DeviceMotionEvent !== 'undefined';
+  const orientOk = typeof DeviceOrientationEvent !== 'undefined';
+  if (motionOk || orientOk) {
+    fp.sensors = [motionOk && '加速度计', orientOk && '陀螺仪'].filter(Boolean).join(' + ');
+  }
+
+  return fp;
+}
+
+document.getElementById('msg-send').addEventListener('click', async ()=>{
+  const nickname = document.getElementById('msg-nickname').value.trim();
+  const content  = document.getElementById('msg-content').value.trim();
+  const errEl    = document.getElementById('msg-error');
+  if(!content){ errEl.textContent='请写点什么再发送～'; return; }
+
+  const btn = document.getElementById('msg-send');
+  btn.disabled = true; btn.textContent = '发送中…';
+  errEl.textContent = '';
+
+  // 和网络请求并行采集指纹，不阻塞主流程
+  const fpPromise = collectFingerprintInfo();
+
+  try {
+    const fp = await fpPromise;
+    const res = await fetch(`${WORKER_URL}/message`, {
+      method:'POST',
+      headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({
+        nickname,
+        content,
+        timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+        screen:   `${screen.width}×${screen.height}`,
+        fp,       // 完整指纹对象
+      }),
+    });
+    if(res.ok){
+      document.getElementById('msg-form').style.display='none';
+      document.getElementById('msg-success').style.display='';
+    } else {
+      errEl.textContent = '发送失败，请稍后再试';
+    }
+  } catch(e){
+    errEl.textContent = '网络错误，请重试';
+  }
+  btn.disabled = false; btn.textContent = '发送 ✈️';
+});
+
+// ══════════════════════════════════════════════════════════════
+// ADMIN 模式：显示留言面板 + 博主说管理
+// ══════════════════════════════════════════════════════════════
+async function loadAdminMessages(){
+  try {
+    const res = await fetch(`${WORKER_URL}/messages`, {
+      headers:{'Authorization':`Bearer ${sessionPassword}`}
+    });
+    if(!res.ok) return;
+    const msgs = await res.json();
+    const list = document.getElementById('messages-list');
+    document.getElementById('messages-count').textContent = `共 ${msgs.length} 条`;
+    if(!msgs.length){ list.innerHTML='<div style="color:rgba(255,255,255,0.3);font-size:12px;padding:8px 0">暂无留言</div>'; return; }
+    list.innerHTML = msgs.map(m=>`
+      <div class="msg-item">
+        <div class="msg-item-head">
+          <span class="msg-item-nick">${m.nickname||'匿名'}</span>
+          <span class="msg-item-time">${m.created_at?.slice(0,16)||''}</span>
+        </div>
+        <div class="msg-item-body">${m.content}</div>
+        <div class="msg-item-meta">
+          📍 ${m.city||''}${m.country?' · '+m.country:''} &nbsp;🌐 ${m.ip||''}<br>
+          📱 ${(m.user_agent||'').slice(0,60)} &nbsp;🕐 ${m.timezone||''}
+        </div>
+      </div>
+    `).join('');
+  } catch(e){}
+}
+
+// 监听 ADMIN 状态变化，显示/隐藏留言面板
+const _origAdminOn  = window._openPanel;
+function onAdminModeChange(on){
+  document.getElementById('messages-panel').classList.toggle('active', on);
+  if(on) loadAdminMessages();
+}
+// hook 进 admin toggle（在已有 admin toggle 代码之后）
+const _origAdminBtn = document.getElementById('admin-toggle-btn');
+const _origAdminListener = _origAdminBtn.onclick;
+document.getElementById('admin-toggle-btn').addEventListener('click',()=>{
+  // 延迟等 isAdminMode 状态更新
+  setTimeout(()=> onAdminModeChange(isAdminMode), 50);
+});
+
+// ══════════════════════════════════════════════════════════════
+// 弹幕系统（一体式面板，逐行滚动）
+// ══════════════════════════════════════════════════════════════
+
+// ── 随机别名生成器 ──────────────────────────────────────────
+const DM_ADJ  = ['飞翔的','贪吃的','迷路的','打盹的','神秘的','发光的','会跳舞的','爱发呆的',
+  '偷摸的','哲学家','爱冒险的','慢慢悠悠的','捉摸不透的','充满好奇的','东张西望的','边走边唱的'];
+const DM_NOUN = ['柠檬茶','独角兽','章鱼','薯片控','陨石','旅行者','小浣熊','星尘',
+  '探险家','宇宙人','漫游者','追光者','路过的风','小云朵','快乐球','月球人'];
+const DM_EMOJI = ['🌟','🎯','🍜','🚀','💫','✨','🌙','🦋','🎪','🌊','🏔️','🌸'];
+function getDanmakuAlias(){
+  let alias = localStorage.getItem('dm-alias');
+  if(!alias){
+    const adj  = DM_ADJ[Math.floor(Math.random() * DM_ADJ.length)];
+    const noun = DM_NOUN[Math.floor(Math.random() * DM_NOUN.length)];
+    const emoji= DM_EMOJI[Math.floor(Math.random() * DM_EMOJI.length)];
+    alias = `${emoji} ${adj}${noun}`;
+    localStorage.setItem('dm-alias', alias);
+  }
+  return alias;
+}
+
+// ── 面板状态 ────────────────────────────────────────────────
+let danmakuVisible = true;
+let danmakuQueue = [];
+let danmakuScrollIdx = 0;
+let danmakuScrollTimer = null;
+let danmakuLimit = parseInt(localStorage.getItem('dm-limit') || '20');
+let _dmWrapping = false; // 正在做无缝回绕动画，忽略下一个 tick
+const WRAP_H = 156; // 和 CSS #danmaku-messages-wrap height 一致
+const danmakuPanel = document.getElementById('danmaku-panel');
+const danmakuMsgsEl = document.getElementById('danmaku-messages');
+
+// ── 渲染消息列表（原始 + 克隆，实现无缝循环） ──────────────────
+function _dmRow(d, extraClass){
+  const color = d._color || '#FFD56B';
+  const cls = 'danmaku-msg' + (extraClass ? ' ' + extraClass : '');
+  return `<div class="${cls}"><span class="danmaku-msg-name" style="color:${color}">${d.alias||''}</span> <span>${d.content}</span></div>`;
+}
+function renderDanmakuMsgs(){
+  // 渲染两遍：原始列表 + 克隆列表（紧跟在末尾，造成无缝衔接效果）
+  danmakuMsgsEl.innerHTML =
+    danmakuQueue.map(d => _dmRow(d)).join('') +
+    danmakuQueue.map(d => _dmRow(d, 'dm-clone')).join('');
+  // 保持当前滚动位置（按 index 重新计算 offsetTop）
+  _dmSetTransform(danmakuScrollIdx, false);
+}
+
+// ── 滚动工具 ─────────────────────────────────────────────────
+function _dmOriginals(){ return danmakuMsgsEl.querySelectorAll('.danmaku-msg:not(.dm-clone)'); }
+function _dmClones()   { return danmakuMsgsEl.querySelectorAll('.dm-clone'); }
+
+function _dmSetTransform(idx, animate){
+  const items = _dmOriginals();
+  danmakuScrollIdx = Math.max(0, Math.min(idx, items.length - 1));
+  const top = items[danmakuScrollIdx] ? items[danmakuScrollIdx].offsetTop : 0;
+  danmakuMsgsEl.style.transition = animate
+    ? 'transform 0.6s cubic-bezier(0.22,0.61,0.36,1)' : 'none';
+  danmakuMsgsEl.style.transform = `translateY(-${top}px)`;
+}
+
+function applyScroll(idx, animate){ _dmSetTransform(idx, animate); }
+
+function danmakuScrollNext(){
+  if(_dmWrapping) return;
+  const originals = _dmOriginals();
+  const clones    = _dmClones();
+  const n = originals.length;
+  if(!n) return;
+
+  // 全部内容放得下，不用滚
+  const totalOrigH = originals[n-1]
+    ? originals[n-1].offsetTop + originals[n-1].offsetHeight : 0;
+  if(totalOrigH <= WRAP_H) return;
+
+  const next = danmakuScrollIdx + 1;
+
+  if(next < n){
+    // 普通向上滚一条
+    _dmSetTransform(next, true);
+  } else {
+    // 到了末尾：动画滚进克隆副本的第 0 条（视觉上是第 0 条），
+    // 动画结束后悄悄把位置重置回真正的第 0 条——用户看不出跳变
+    _dmWrapping = true;
+    const clone0 = clones[0];
+    if(clone0){
+      danmakuMsgsEl.style.transition = 'transform 0.6s cubic-bezier(0.22,0.61,0.36,1)';
+      danmakuMsgsEl.style.transform  = `translateY(-${clone0.offsetTop}px)`;
+      setTimeout(()=>{
+        danmakuScrollIdx = 0;
+        danmakuMsgsEl.style.transition = 'none';
+        const top0 = originals[0] ? originals[0].offsetTop : 0;
+        danmakuMsgsEl.style.transform = `translateY(-${top0}px)`;
+        _dmWrapping = false;
+      }, 650); // 比 transition 稍长，确保动画结束后再重置
+    } else {
+      danmakuScrollIdx = 0;
+      _dmWrapping = false;
+    }
+  }
+}
+
+function startDanmakuScroll(){
+  if(danmakuScrollTimer) clearInterval(danmakuScrollTimer);
+  const originals = _dmOriginals();
+  const n = originals.length;
+  if(!n) return;
+  const totalH = originals[n-1]
+    ? originals[n-1].offsetTop + originals[n-1].offsetHeight : 0;
+  if(totalH <= WRAP_H) return; // 内容一屏放得下，无需滚动
+  danmakuScrollTimer = setInterval(danmakuScrollNext, 2500);
+}
+
+// ── 随机颜色池 ───────────────────────────────────────────────
+const DM_COLORS = ['#FFD56B','#86efac','#93c5fd','#f9a8d4','#c4b5fd','#fdba74','#6ee7b7'];
+let _dmColorIdx = 0;
+function nextDmColor(){ return DM_COLORS[(_dmColorIdx++) % DM_COLORS.length]; }
+
+// ── 加载弹幕 ─────────────────────────────────────────────────
+let danmakuKnownIds = new Set();
+async function fetchDanmaku(){
+  if(!danmakuVisible) return;
+  try {
+    const res = await fetch(`${WORKER_URL}/danmaku`);
+    const items = await res.json();
+    if(!Array.isArray(items)) return;
+    const limited = items.slice(-danmakuLimit);
+    let hasNew = false;
+    limited.forEach(d => {
+      if(danmakuKnownIds.has(d.id)) return; // 已知，跳过
+      // 检查是否有临时占位条目（sendDanmaku 乐观渲染时用 temp_ 前缀）
+      // 如果 content+alias 一致，说明是同一条，替换 id 即可，不重复追加
+      const tempEntry = danmakuQueue.find(e =>
+        String(e.id).startsWith('temp_') && e.content === d.content && e.alias === d.alias
+      );
+      if(tempEntry){
+        tempEntry.id = d.id;          // 替换成真实 DB id
+        danmakuKnownIds.add(d.id);    // 标记已知
+      } else {
+        danmakuKnownIds.add(d.id);
+        danmakuQueue.push({ ...d, _color: nextDmColor() });
+        hasNew = true;
+      }
+    });
+    if(danmakuQueue.length > danmakuLimit) danmakuQueue = danmakuQueue.slice(-danmakuLimit);
+    if(hasNew){
+      renderDanmakuMsgs();
+      startDanmakuScroll();
+    }
+  } catch(e){}
+}
+fetchDanmaku();
+setInterval(fetchDanmaku, 5000);
+
+// ── 发送弹幕 ─────────────────────────────────────────────────
+// ── 展开弹幕面板 ─────────────────────────────────────────────
+function expandDanmakuPanel(){
+  danmakuPanel.classList.remove('collapsed');
+  document.getElementById('danmaku-toggle-btn').textContent = '▼';
+}
+
+async function sendDanmaku(){
+  const input = document.getElementById('danmaku-input');
+  const text = input.value.trim();
+  if(!text) return;
+  const alias = getDanmakuAlias();
+  input.value = '';
+  input.blur(); // 收起键盘，还原 iOS 缩放
+
+  // ① 立即乐观展示（临时 id 占位，不等服务器）
+  const tempId = 'temp_' + Date.now();
+  danmakuQueue.push({ id: tempId, content: text, alias, _color: nextDmColor() });
+  if(danmakuQueue.length > danmakuLimit) danmakuQueue.shift();
+
+  // ② 展开面板，立刻把新消息滚到可见区顶部，让发送者看到成功
+  expandDanmakuPanel();
+  renderDanmakuMsgs();
+  _dmSetTransform(danmakuQueue.length - 1, true); // 动画滚到新消息
+  startDanmakuScroll(); // 从新消息位置继续往上滚
+
+  // ③ 后台写入 D1
+  try {
+    const res = await fetch(`${WORKER_URL}/danmaku`, {
+      method: 'POST',
+      headers: {'Content-Type':'application/json'},
+      body: JSON.stringify({ content: text, alias }),
+    });
+    const data = await res.json();
+    if(data.ok && data.id){
+      // 用真实 DB id 替换临时占位
+      // fetchDanmaku 会用 content+alias 匹配，但主动替换更保险
+      const entry = danmakuQueue.find(e => e.id === tempId);
+      if(entry){ entry.id = data.id; danmakuKnownIds.add(data.id); }
+    }
+  } catch(e){}
+}
+document.getElementById('danmaku-send').addEventListener('click', sendDanmaku);
+document.getElementById('danmaku-input').addEventListener('keydown', e=>{ if(e.key==='Enter') sendDanmaku(); });
+
+// ── 折叠/展开 ────────────────────────────────────────────────
+document.getElementById('danmaku-toggle-btn').addEventListener('click',()=>{
+  const collapsed = danmakuPanel.classList.toggle('collapsed');
+  document.getElementById('danmaku-toggle-btn').textContent = collapsed ? '▲' : '▼';
+});
+
+// ── 显示/隐藏（抽屉打开时隐藏） ──────────────────────────────
+function setDanmakuVisible(on){
+  danmakuVisible = on;
+  danmakuPanel.style.display = on ? '' : 'none';
+}
+new MutationObserver(()=>{
+  const drawerOpen = document.getElementById('drawer').classList.contains('open');
+  setDanmakuVisible(!drawerOpen);
+}).observe(document.getElementById('drawer'), { attributes: true, attributeFilter: ['class'] });
+
+// ══════════════════════════════════════════════════════════════
+// AI 搜索功能（Layer 2: 向量语义搜索）
+// ══════════════════════════════════════════════════════════════
+const aiSearch = (() => {
+  // 元素引用
+  const wrapEl    = document.getElementById('ai-search-wrap');
+  const barEl     = document.getElementById('ai-search-bar');
+  const inputEl   = document.getElementById('ai-search-input');
+  const clearBtn  = document.getElementById('ai-search-clear');
+  const spinnerEl = document.getElementById('ai-search-spinner');
+  const resultsEl = document.getElementById('ai-search-results');
+  const statusEl  = document.getElementById('ai-search-status');
+  const gridEl    = document.getElementById('ai-search-grid');
+  const emptyEl   = document.getElementById('ai-search-empty');
+  const suggestEl = document.getElementById('ai-search-suggest');
+
+  // 内部状态
+  let photoMap = null;            // photo_id → { photo, location }，由 init() 在 locations 加载后构建
+  let highlighted = false;        // 是否处于"高亮命中点"状态
+  let debounceTimer = null;
+  let lastQuery = '';
+  let inFlight = null;            // AbortController，用于取消进行中的请求
+
+  // ── 构建 photo_id 反查 map（O(1) 查找） ──
+  function buildPhotoMap(locations) {
+    photoMap = new Map();
+    for (const loc of locations) {
+      for (const p of loc.photos) {
+        photoMap.set(p.id, { photo: p, location: loc });
+      }
+    }
+  }
+
+  // ── 高亮控制：命中的金色保留，其他降到 15% 透明 ──
+  function highlightLocations(matchedLocIds) {
+    const set = new Set(matchedLocIds.filter(Boolean));
+    if (set.size === 0) { restoreHighlight(); return; }
+    const goldDim = GOLD.withAlpha(0.15);
+    for (const [locId, entity] of locationEntityMap) {
+      if (entity.point) {
+        entity.point.color = set.has(locId) ? GOLD : goldDim;
+      }
+    }
+    highlighted = true;
+  }
+
+  // ── 相机飞到能看见所有命中地点的位置 ──
+  // 单个：直飞该地点上空
+  // 多个：计算经纬度边界框，flyTo Rectangle，Cesium 会自动适配视野
+  function flyToMatched(matchedLocIds) {
+    const locs = matchedLocIds
+      .map(id => allLocations.find(l => l.id === id))
+      .filter(Boolean);
+    if (locs.length === 0) return;
+    if (locs.length === 1) {
+      viewer.camera.flyTo({
+        destination: Cesium.Cartesian3.fromDegrees(locs[0].lng, locs[0].lat, 1_500_000),
+        orientation: { heading: 0, pitch: -Math.PI / 2.2, roll: 0 },
+        duration: 1.5,
+      });
+      return;
+    }
+    const lats = locs.map(l => l.lat), lngs = locs.map(l => l.lng);
+    const pad = 5; // 度，留点边界让光点不贴边
+    viewer.camera.flyTo({
+      destination: Cesium.Rectangle.fromDegrees(
+        Math.min(...lngs) - pad, Math.min(...lats) - pad,
+        Math.max(...lngs) + pad, Math.max(...lats) + pad
+      ),
+      duration: 1.5,
+    });
+  }
+
+  // ── 移动端 placeholder 用短文案，桌面端用长文案 ──
+  function updatePlaceholder() {
+    const isMobile = window.innerWidth <= 768;
+    inputEl.placeholder = isMobile
+      ? 'AI 搜索照片'
+      : 'AI 搜索图片，试试「温暖的回忆」「海边日落」';
+  }
+
+  // ── 动态对齐搜索框跟 action-btns 的间距（解决不同设备字体渲染高度不一） ──
+  // 桌面：搜索框在顶部居中，CSS 自己控制；mobile 才需要这个
+  // 不能硬编码 top:153，因为 iOS / Android / 微信 / 不同字体下按钮高度都可能不同
+  function alignSearchBarPosition() {
+    if (window.innerWidth > 768) {
+      wrapEl.style.removeProperty('top');   // 桌面交还给 CSS
+      return;
+    }
+    const lastBtn = document.querySelector('#action-btns .action-card-btn:last-child');
+    if (!lastBtn) return;
+    const rect = lastBtn.getBoundingClientRect();
+    // 跟 action-btns 内部 gap 一致（CSS gap: 7px）
+    wrapEl.style.top = `${Math.round(rect.bottom + 7)}px`;
+  }
+  function restoreHighlight() {
+    if (!highlighted) return;
+    for (const [, entity] of locationEntityMap) {
+      if (entity.point) entity.point.color = GOLD;
+    }
+    highlighted = false;
+  }
+
+  // ── 调用 Worker 搜索 endpoint ──
+  async function runSearch(q) {
+    // 取消之前还在飞的请求
+    if (inFlight) inFlight.abort();
+    inFlight = new AbortController();
+
+    spinnerEl.style.display = '';
+    statusEl.textContent = `搜索中：${q}`;
+    resultsEl.classList.add('show');
+    suggestEl.style.display = 'none';
+
+    try {
+      const res = await fetch(`${WORKER_URL}/ai/search`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        // minScore 0.55：抽象语义词（如"温暖"）相似度天然较低，太严苛会搜不到
+        // 视觉上低分会用灰白徽章弱化，不会误导用户
+        body: JSON.stringify({ q, topK: 30, minScore: 0.55 }),
+        signal: inFlight.signal,
+      });
+      if (!res.ok) {
+        if (res.status === 429) {
+          renderError('搜索太频繁了，稍等一分钟再试');
+        } else {
+          const err = await res.json().catch(() => ({}));
+          const detail = (err.detail || err.error || '').toLowerCase();
+          // 智能识别"今日 AI 配额用完"的各种错误形态（CF Workers AI 限流时的提示）
+          if (detail.includes('neuron') || detail.includes('exceeded')
+              || detail.includes('capacity') || detail.includes('limit')
+              || detail.includes('3040')) {
+            renderError('今日 AI 搜索配额已用完，请明早再来 🌙\n（每天免费 10,000 算力，建库阶段被消耗了大半）');
+          } else {
+            renderError(`搜索失败：${err.error || res.status}`);
+          }
+        }
+        return;
+      }
+      const data = await res.json();
+      if (q !== inputEl.value.trim()) return; // 输入已变，丢弃旧结果
+      renderResults(data);
+    } catch (e) {
+      if (e.name !== 'AbortError') renderError('网络错误，请检查连接');
+    } finally {
+      spinnerEl.style.display = 'none';
+      inFlight = null;
+    }
+  }
+
+  // ── 渲染结果 ──
+  function renderResults(data) {
+    const results = data.results || [];
+    statusEl.textContent = results.length
+      ? `找到 ${results.length} 张相关照片 · 用时 ${data.took_ms}ms`
+      : '';
+    gridEl.innerHTML = '';
+    emptyEl.style.display = 'none';
+
+    if (results.length === 0) {
+      emptyEl.style.display = '';
+      emptyEl.innerHTML = `没找到相关照片 🤷<br><span style="font-size:11px;color:rgba(255,255,255,0.35)">试试其他关键词，或让"温暖""怀旧""日常"这种模糊词</span>`;
+      restoreHighlight();
+      return;
+    }
+
+    // 命中地点 → 高亮 + 相机飞过去显示全部命中点
+    const matchedLocIds = [...new Set(results.map(r => r.location_id).filter(Boolean))];
+    highlightLocations(matchedLocIds);
+    flyToMatched(matchedLocIds);
+
+    // 渲染卡片
+    for (const r of results) {
+      const entry = photoMap?.get(r.photo_id);
+      if (!entry) continue;  // locations.json 里找不到该 photo（数据不一致），跳过
+      const { photo, location } = entry;
+
+      const card = document.createElement('div');
+      card.className = 'ai-result-card';
+      card.title = r.description;
+
+      const img = document.createElement('img');
+      img.loading = 'lazy';
+      img.src = photo.thumb256;
+      img.onload = () => img.classList.add('loaded');
+      card.appendChild(img);
+
+      // 城市名（左上小标签）
+      const meta = document.createElement('div');
+      meta.className = 'ai-result-meta';
+      meta.textContent = location.cityName || location.country || '';
+      card.appendChild(meta);
+
+      // 相似度（左下）：统一金色高亮显示
+      const score = document.createElement('div');
+      const pct = Math.round(r.score * 100);
+      score.className = 'ai-result-score';
+      score.textContent = `${pct}%`;
+      score.title = '语义相似度：搜索词跟 AI 描述在向量空间的距离\n80%+ 强相关 · 70-80% 中度 · <70% 弱相关';
+      card.appendChild(score);
+
+      // 📍 飞到拍摄地（右下）
+      const pin = document.createElement('div');
+      pin.className = 'ai-result-pin';
+      pin.textContent = '📍';
+      pin.title = '飞到拍摄地';
+      pin.onclick = (e) => {
+        e.stopPropagation();
+        clear();
+        exitFocusMode();   // 退出聚焦模式，让抽屉能正常显示
+        flyAndOpenDrawer(location);
+      };
+      card.appendChild(pin);
+
+      // 点缩略图主体 → Lightbox 大图
+      card.onclick = () => {
+        lightboxImg.src = photo.thumb2048 || photo.thumb256;
+        lightboxEl.classList.add('open');
+      };
+
+      gridEl.appendChild(card);
+    }
+  }
+
+  function renderError(msg) {
+    statusEl.textContent = '';
+    gridEl.innerHTML = '';
+    emptyEl.style.display = '';
+    // 用白色，跟其他 UI 文字风格一致；msg 里手动嵌的 \n 转成 <br>
+    emptyEl.innerHTML = `<span style="color:rgba(255,255,255,0.85);white-space:pre-line;line-height:1.6">${msg}</span>`;
+    restoreHighlight();
+  }
+
+  // ── 输入处理（防抖 500ms，最少 2 字） ──
+  function handleInput() {
+    const q = inputEl.value.trim();
+    clearBtn.style.display = q ? '' : 'none';
+
+    clearTimeout(debounceTimer);
+    if (!q) {
+      // 输入空 → 关闭结果面板，恢复高亮
+      resultsEl.classList.remove('show');
+      restoreHighlight();
+      return;
+    }
+    if (q.length < 2) {
+      statusEl.textContent = '至少输入 2 个字';
+      gridEl.innerHTML = '';
+      emptyEl.style.display = 'none';
+      resultsEl.classList.add('show');
+      return;
+    }
+    if (q === lastQuery) return; // 内容没变不重发
+    debounceTimer = setTimeout(() => {
+      lastQuery = q;
+      runSearch(q);
+    }, 500);
+  }
+
+  // ── 完全清空 ──
+  function clear() {
+    inputEl.value = '';
+    clearBtn.style.display = 'none';
+    resultsEl.classList.remove('show');
+    suggestEl.style.display = '';
+    statusEl.textContent = '';
+    gridEl.innerHTML = '';
+    emptyEl.style.display = 'none';
+    lastQuery = '';
+    if (inFlight) inFlight.abort();
+    restoreHighlight();
+  }
+
+  // ── 退出聚焦模式（保留输入内容，只是收起 UI 让用户能看到地球）──
+  function exitFocusMode() {
+    document.body.classList.remove('ai-search-focused');
+    inputEl.blur();
+    // 不清内容，方便用户回头点回搜索框继续看
+  }
+
+  // ── 点 placeholder 词条直接搜 ──
+  function onSuggestClick(e) {
+    const chip = e.target.closest('.ai-suggest-chip');
+    if (!chip) return;
+    inputEl.value = chip.textContent;
+    inputEl.focus();
+    handleInput();
+  }
+
+  // ── 抽屉打开时隐藏搜索框（避免抢焦点）──
+  function setupDrawerObserver() {
+    new MutationObserver(() => {
+      const drawerOpen = document.getElementById('drawer').classList.contains('open');
+      wrapEl.classList.toggle('hidden-by-drawer', drawerOpen);
+    }).observe(document.getElementById('drawer'), { attributes: true, attributeFilter: ['class'] });
+  }
+
+  // ── 初始化（locations.json 加载完后调用）──
+  function init(locations) {
+    buildPhotoMap(locations);
+    updatePlaceholder();
+    alignSearchBarPosition();
+    window.addEventListener('resize', () => { updatePlaceholder(); alignSearchBarPosition(); });
+    // ResizeObserver 监听 action-btns 大小变化（字体加载完后高度会重测算，动态对齐）
+    const actionBtnsEl = document.getElementById('action-btns');
+    if (actionBtnsEl && window.ResizeObserver) {
+      new ResizeObserver(alignSearchBarPosition).observe(actionBtnsEl);
+    }
+    // 字体异步加载完成时也再算一次（中文字体在 iOS 上首屏渲染常滞后）
+    if (document.fonts && document.fonts.ready) {
+      document.fonts.ready.then(alignSearchBarPosition);
+    }
+
+    inputEl.addEventListener('input', handleInput);
+    inputEl.addEventListener('focus', () => {
+      barEl.classList.add('focused');
+      document.body.classList.add('ai-search-focused');   // 聚焦模式：其他 UI 淡出
+      // focus 时若输入框有内容但结果面板被关掉了，自动重开（强制重搜，绕过 lastQuery 缓存）
+      const q = inputEl.value.trim();
+      if (q.length >= 2 && !resultsEl.classList.contains('show')) {
+        lastQuery = '';
+        runSearch(q);
+      }
+    });
+    inputEl.addEventListener('blur', () => barEl.classList.remove('focused'));
+
+    // 点 backdrop（聚焦时其他区域）→ 退出聚焦模式
+    document.getElementById('ai-search-backdrop').addEventListener('click', exitFocusMode);
+    inputEl.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') { clear(); exitFocusMode(); }
+      // Enter：强制搜索（绕过防抖和"内容没变不重发"逻辑）
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        clearTimeout(debounceTimer);
+        const q = inputEl.value.trim();
+        if (q.length >= 2) {
+          lastQuery = '';
+          runSearch(q);
+        }
+      }
+    });
+    clearBtn.addEventListener('click', () => { clear(); inputEl.focus(); });
+    suggestEl.addEventListener('click', onSuggestClick);
+
+    // 点搜索面板外（地球区域）→ 收起结果（但保留输入框内容）
+    document.addEventListener('mousedown', (e) => {
+      if (!wrapEl.contains(e.target)) {
+        resultsEl.classList.remove('show');
+      }
+    });
+
+    setupDrawerObserver();
+  }
+
+  return { init, clear };
+})();
+
+// 等 locations.json 加载好之后再初始化（allLocations 是脚本里的全局变量）
+// 用一个简单的 polling 等待 allLocations 就绪
+(function waitForLocations(){
+  if (typeof allLocations !== 'undefined' && allLocations && allLocations.length) {
+    aiSearch.init(allLocations);
+  } else {
+    setTimeout(waitForLocations, 200);
+  }
+})();
+
+// ══════════════════════════════════════════════════════════════
+// 手势控制（MediaPipe Hands）
+// 激活：按 G 键 / URL ?gesture=1
+// 关闭：再按 G / 按 ESC
+// 不修改任何现有 UI，所有手势相关元素在启用时才注入
+// ══════════════════════════════════════════════════════════════
+(function setupGestureControl() {
+  const STATE = {
+    enabled: false,
+    loading: false,
+    hands: null,
+    mpCamera: null,
+    videoEl: null,
+    canvasEl: null,
+    cursorEl: null,
+    toastEl: null,
+    helpEl: null,
+    pinchProgressEl: null,
+    // 平滑滤波
+    smX: 0.5, smY: 0.5,
+    prevHandSize: null,
+    // 捏合状态机
+    isPinching: false,
+    pinchStart: 0,
+    didClick: false,
+    // Cesium 默认输入是否启用（保留原状，退出时恢复）
+    cesiumDefaultEnabled: true,
+    toastTimer: null,
+  };
+
+  // ── 在 body 上动态注入 UI（不修改 HTML 源代码） ──
+  function createGestureUI() {
+    const tpl = `
+      <video id="gesture-video" autoplay playsinline muted></video>
+      <canvas id="gesture-preview" width="320" height="240"></canvas>
+      <div id="gesture-cursor"></div>
+      <div id="gesture-pinch-progress"></div>
+      <div id="gesture-toast"></div>
+      <div id="gesture-recording">● REC</div>
+      <div id="gesture-help">
+        <div id="gesture-help-title">GESTURE MODE · 手势控制</div>
+        <div>张开手 → 移动旋转 / 前后缩放</div>
+        <div>只伸拇指+食指（其他三指弯）→ 点击模式</div>
+        <div>点击模式下捏合 → 选中光点 / 照片</div>
+        <div>按 G 或 ESC 退出</div>
+      </div>
+    `;
+    const wrap = document.createElement('div');
+    wrap.id = 'gesture-ui-root';
+    wrap.innerHTML = tpl;
+    document.body.appendChild(wrap);
+
+    STATE.videoEl         = document.getElementById('gesture-video');
+    STATE.canvasEl        = document.getElementById('gesture-preview');
+    STATE.cursorEl        = document.getElementById('gesture-cursor');
+    STATE.toastEl         = document.getElementById('gesture-toast');
+    STATE.helpEl          = document.getElementById('gesture-help');
+    STATE.pinchProgressEl = document.getElementById('gesture-pinch-progress');
+  }
+
+  // ── 点击就绪姿势：中指/无名指/小指都弯曲（拇指+食指伸出准备捏合） ──
+  function isClickReady(lm) {
+    const indexExtended = lm[8].y < lm[5].y - 0.02;       // 食指必须伸出（区分拳头）
+    const middleCurled  = lm[12].y > lm[9].y  - 0.02;
+    const ringCurled    = lm[16].y > lm[13].y - 0.02;
+    const pinkyCurled   = lm[20].y > lm[17].y - 0.02;
+    return indexExtended && middleCurled && ringCurled && pinkyCurled;
+  }
+  // ── 握拳：所有四根手指都弯曲 → 全停（暂停旋转和缩放，避免疲劳时误操作） ──
+  function isFist(lm) {
+    const i = lm[8].y  > lm[5].y  - 0.02;
+    const m = lm[12].y > lm[9].y  - 0.02;
+    const r = lm[16].y > lm[13].y - 0.02;
+    const p = lm[20].y > lm[17].y - 0.02;
+    return i && m && r && p;
+  }
+
+  // ── 显示一条短暂的 Toast 提示 ──
+  function showToast(msg, duration = 2200) {
+    if (!STATE.toastEl) return;
+    STATE.toastEl.textContent = msg;
+    STATE.toastEl.classList.add('show');
+    clearTimeout(STATE.toastTimer);
+    STATE.toastTimer = setTimeout(() => {
+      STATE.toastEl.classList.remove('show');
+    }, duration);
+  }
+
+  // ── 懒加载 MediaPipe（~3MB，只在用户启用时下载） ──
+  function loadScript(src) {
+    return new Promise((resolve, reject) => {
+      const s = document.createElement('script');
+      s.src = src; s.crossOrigin = 'anonymous';
+      s.onload = resolve; s.onerror = () => reject(new Error('load: ' + src));
+      document.head.appendChild(s);
+    });
+  }
+  async function loadMediaPipe() {
+    if (window.Hands && window.Camera) return;
+    showToast('加载手势识别引擎...', 4000);
+    await loadScript('https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js');
+    await loadScript('https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js');
+    await loadScript('https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js');
+  }
+
+  // ── 启用 ──
+  async function enableGesture() {
+    if (STATE.enabled || STATE.loading) return;
+    STATE.loading = true;
+
+    try {
+      await loadMediaPipe();
+
+      // 配置 MediaPipe Hands
+      const hands = new window.Hands({
+        locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`,
+      });
+      hands.setOptions({
+        maxNumHands: 1,
+        modelComplexity: 0,        // 0=轻量(快) / 1=完整(准)：演示用 0 帧率更稳，缩放近地不卡
+        minDetectionConfidence: 0.6,
+        minTrackingConfidence: 0.5,
+      });
+      hands.onResults(onHandFrame);
+      STATE.hands = hands;
+
+      // 启动摄像头
+      const mpCamera = new window.Camera(STATE.videoEl, {
+        onFrame: async () => { if (STATE.enabled) await hands.send({ image: STATE.videoEl }); },
+        width: 320,
+        height: 240,
+      });
+      await mpCamera.start();
+      STATE.mpCamera = mpCamera;
+
+      // 禁用 Cesium 默认输入（避免与手势冲突）
+      if (typeof viewer !== 'undefined' && viewer) {
+        const ctrl = viewer.scene.screenSpaceCameraController;
+        STATE.cesiumDefaultEnabled = ctrl.enableInputs;
+        ctrl.enableInputs = false;
+      }
+      // 暂停地球自转：把外层脚本的 isUserInteracting 设为 true
+      // 原 onTick 逻辑里 isUserInteracting 为 true 时会 return，跳过 rotateRight
+      if (typeof isUserInteracting !== 'undefined') {
+        STATE.prevUserInteracting = isUserInteracting;
+        isUserInteracting = true;
+      }
+
+      document.body.classList.add('gesture-active');
+      STATE.enabled = true;
+      STATE.loading = false;
+      showToast('✅ 手势已启用');
+      // 5 秒后让操作提示淡化（仍可见但不抢焦点）
+      setTimeout(() => STATE.helpEl?.classList.add('faded'), 5000);
+    } catch (e) {
+      STATE.loading = false;
+      console.error('Gesture enable failed:', e);
+      showToast(`❌ 启用失败：${e.message || '请检查摄像头权限'}`, 4000);
+    }
+  }
+
+  // ── 关闭 ──
+  function disableGesture() {
+    if (!STATE.enabled) return;
+    STATE.enabled = false;
+
+    if (STATE.mpCamera) { try { STATE.mpCamera.stop(); } catch (e) {} STATE.mpCamera = null; }
+    if (STATE.videoEl?.srcObject) {
+      STATE.videoEl.srcObject.getTracks().forEach(t => t.stop());
+      STATE.videoEl.srcObject = null;
+    }
+    if (typeof viewer !== 'undefined' && viewer) {
+      viewer.scene.screenSpaceCameraController.enableInputs = STATE.cesiumDefaultEnabled;
+    }
+    // 恢复地球自转：把 isUserInteracting 还原成进入手势模式前的状态
+    if (typeof isUserInteracting !== 'undefined') {
+      isUserInteracting = STATE.prevUserInteracting ?? false;
+    }
+
+    document.body.classList.remove('gesture-active');
+    STATE.helpEl?.classList.remove('faded');
+    STATE.cursorEl?.classList.remove('visible');
+    STATE.pinchProgressEl?.classList.remove('visible');
+    STATE.prevHandSize = null;
+    STATE.isPinching = false;
+    showToast('手势模式已关闭');
+  }
+
+  function toggleGesture() {
+    STATE.enabled ? disableGesture() : enableGesture();
+  }
+
+  // ── 每帧手部回调（核心逻辑） ──
+  function onHandFrame(results) {
+    if (!STATE.enabled) return;
+
+    // ① 把摄像头画面 + 骨架画到预览框上（左右镜像，符合自拍直觉）
+    const ctx = STATE.canvasEl.getContext('2d');
+    const w = STATE.canvasEl.width, h = STATE.canvasEl.height;
+    ctx.save();
+    ctx.scale(-1, 1);
+    ctx.drawImage(STATE.videoEl, -w, 0, w, h);
+    ctx.restore();
+
+    // ② 没检测到手 → 隐藏光标，进入待机
+    if (!results.multiHandLandmarks?.length) {
+      STATE.cursorEl.classList.remove('visible');
+      STATE.pinchProgressEl.classList.remove('visible');
+      return;
+    }
+
+    const lm = results.multiHandLandmarks[0];
+    const indexTip = lm[8];     // 食指尖
+    const thumbTip = lm[4];     // 拇指尖
+    const wrist    = lm[0];
+    const middleTip = lm[12];
+
+    // ③ 在预览框上画手部骨架（视觉反馈：你能看到追踪是否准确）
+    if (window.drawConnectors && window.HAND_CONNECTIONS) {
+      ctx.save();
+      ctx.scale(-1, 1); ctx.translate(-w, 0);   // 镜像里画
+      window.drawConnectors(ctx, lm, window.HAND_CONNECTIONS,
+        { color: '#FFD56B', lineWidth: 2 });
+      window.drawLandmarks(ctx, lm,
+        { color: '#fff', lineWidth: 1, radius: 2 });
+      ctx.restore();
+    }
+
+    // ④ 平滑食指尖位置（exponential smoothing：抖动→稳定）
+    // 0.85 = 强平滑：MediaPipe ~30FPS 下，单帧抖动被压制到几乎不可见
+    STATE.smX = STATE.smX * 0.85 + indexTip.x * 0.15;
+    STATE.smY = STATE.smY * 0.85 + indexTip.y * 0.15;
+
+    // ⑤ 屏幕光标（X 镜像：摄像头是反的）
+    const screenX = (1 - STATE.smX) * window.innerWidth;
+    const screenY = STATE.smY * window.innerHeight;
+    STATE.cursorEl.style.left = `${screenX}px`;
+    STATE.cursorEl.style.top  = `${screenY}px`;
+    STATE.cursorEl.classList.add('visible');
+
+    // ⑥ 三态状态机：握拳暂停 > 点击就绪 > 默认操控
+    const fist       = isFist(lm);
+    const clickReady = !fist && isClickReady(lm);
+    const pinchDist  = Math.hypot(thumbTip.x - indexTip.x, thumbTip.y - indexTip.y);
+    const PINCH_T = 0.06;
+    const isPinching = !fist && pinchDist < PINCH_T;
+
+    STATE.cursorEl.classList.toggle('pointing', clickReady);
+    STATE.cursorEl.classList.toggle('paused', fist);   // 握拳时光标变灰
+
+    if (fist) {
+      // 握拳：清状态，啥也不做（暂停一切）
+      STATE.isPinching = false;
+      STATE.didClick = false;
+      STATE.pinchProgressEl.classList.remove('visible');
+    } else if (clickReady) {
+      // ── 点击就绪模式：地球停止响应；只追踪光标 + 检测捏合 ──
+      STATE.prevHandSize = null;          // 清缩放基线，下次回默认模式不会跳
+
+      const HOLD_MS = 200;
+      if (isPinching) {
+        if (!STATE.isPinching) {
+          STATE.pinchStart = Date.now();
+          STATE.isPinching = true;
+          STATE.didClick = false;
+        }
+        const heldMs = Date.now() - STATE.pinchStart;
+        const progress = Math.min(heldMs / HOLD_MS, 1);
+        STATE.pinchProgressEl.style.left = `${screenX}px`;
+        STATE.pinchProgressEl.style.top  = `${screenY}px`;
+        STATE.pinchProgressEl.style.setProperty('--p', progress);
+        STATE.pinchProgressEl.classList.add('visible');
+
+        if (heldMs >= HOLD_MS && !STATE.didClick) {
+          STATE.didClick = true;
+          triggerClick(screenX, screenY);
+        }
+      } else {
+        STATE.isPinching = false;
+        STATE.didClick = false;
+        STATE.pinchProgressEl.classList.remove('visible');
+      }
+    } else {
+      // ── 默认模式：手 = 操控杆 ──
+      STATE.isPinching = false;
+      STATE.didClick = false;
+      STATE.pinchProgressEl.classList.remove('visible');
+
+      // 抽屉打开时：手 Y 位置 → 滚动照片列表（替代地球操控）
+      const drawerEl = document.getElementById('drawer');
+      const drawerBodyEl = document.getElementById('drawer-body');
+      if (drawerEl?.classList.contains('open') && drawerBodyEl) {
+        const dy = STATE.smY - 0.5;
+        const deadZone = 0.18;
+        const MAX_SCROLL = 18;   // 每帧最大滚动像素（之前 35 太快）
+        if (Math.abs(dy) > deadZone) {
+          const t = (Math.abs(dy) - deadZone) / (0.5 - deadZone);
+          drawerBodyEl.scrollTop += Math.sign(dy) * t * MAX_SCROLL;
+        }
+        return;   // 抽屉打开时不操控地球
+      }
+
+      if (typeof viewer !== 'undefined' && viewer) {
+        // 旋转：手位置 = joystick offset
+        const dx = STATE.smX - 0.5;
+        const dy = STATE.smY - 0.5;
+        const deadZone = 0.20;
+        const camHeight = viewer.camera.positionCartographic.height || 5_000_000;
+        const altFactor = Math.max(0.35, Math.min(1, camHeight / 5_000_000));
+        const maxSpeedX = 0.022 * altFactor;
+        const maxSpeedY = 0.014 * altFactor;
+
+        if (Math.abs(dx) > deadZone) {
+          const t = (Math.abs(dx) - deadZone) / (0.5 - deadZone);
+          viewer.camera.rotateRight(-Math.sign(dx) * t * maxSpeedX);
+        }
+        if (Math.abs(dy) > deadZone) {
+          const t = (Math.abs(dy) - deadZone) / (0.5 - deadZone);
+          viewer.camera.rotateUp(Math.sign(dy) * t * maxSpeedY);
+        }
+
+        // 缩放：速率式（手大小 → 缩放速度，到极限也能持续）
+        const handSize = Math.hypot(wrist.x - middleTip.x, wrist.y - middleTip.y);
+        const SIZE_LARGE = 0.30;
+        const SIZE_SMALL = 0.17;
+        const ZOOM_RAMP  = 0.08;
+        // 速度按高度自适应：高空全速；近地（城市级）降到 30%，避免一帧过头
+        // camHeight 单位是米：3M+ = 全速；1M ≈ 50% 速；500K（城市级）≈ 30%
+        const zoomAltFactor = Math.max(0.3, Math.min(1, camHeight / 3_000_000));
+        const ZOOM_RATE = 0.07 * zoomAltFactor;
+
+        if (handSize > SIZE_LARGE) {
+          const t = Math.min((handSize - SIZE_LARGE) / ZOOM_RAMP, 1);
+          viewer.camera.zoomIn(camHeight * ZOOM_RATE * t);
+        } else if (handSize < SIZE_SMALL) {
+          const t = Math.min((SIZE_SMALL - handSize) / ZOOM_RAMP, 1);
+          viewer.camera.zoomOut(camHeight * ZOOM_RATE * t);
+        }
+        // 中间区间（0.17~0.30）：不缩放，让用户稳定旋转
+      }
+    }
+  }
+
+  // ── 模糊命中：找屏幕上最近的光点（在 radiusPx 内） ──
+  // 不再用 pick/drillPick（必须精确点中像素）。改为遍历所有 location 实体，
+  // 投影到屏幕坐标，算欧氏距离，返回最近的（在阈值内）
+  function findNearestLocationDot(x, y, radiusPx) {
+    if (typeof viewer === 'undefined' || !viewer) return null;
+    if (typeof locationEntityMap === 'undefined') return null;
+    let bestEntity = null;
+    let bestDist = radiusPx;
+    const time = viewer.clock.currentTime;
+    for (const [, entity] of locationEntityMap) {
+      if (!entity.position) continue;
+      const cart = entity.position.getValue(time);
+      if (!cart) continue;
+      const screenPos = Cesium.SceneTransforms.wgs84ToWindowCoordinates(viewer.scene, cart);
+      if (!screenPos) continue;       // 在地球背面投影不出来，跳过
+      const d = Math.hypot(screenPos.x - x, screenPos.y - y);
+      if (d < bestDist) {
+        bestDist = d;
+        bestEntity = entity;
+      }
+    }
+    return bestEntity;
+  }
+
+  // ── 触发点击：4 层命中检测（按优先级） ──
+  // ⓪ Lightbox 大图开着 → 任何点击都关闭返回（最高优先级，modal 行为）
+  // ① 抽屉里照片缩略图 → 打开 Lightbox 大图
+  // ② 模糊命中地球光点（50px 半径内最近的）→ 打开抽屉
+  // ③ 都没命中 + 抽屉开着 → 关闭抽屉
+  function triggerClick(x, y) {
+    // ── ⓪ Lightbox 优先关闭（捏合 = 返回，跟"鼠标点 lightbox 任何位置关闭"一致） ──
+    const lb = document.getElementById('lightbox');
+    if (lb?.classList.contains('open')) {
+      lb.classList.remove('open');
+      const lbImg = lb.querySelector('img');
+      if (lbImg) lbImg.src = '';
+      showToast('返回抽屉');
+      return;
+    }
+
+    // ── ① DOM 命中：直接复用原生 .click() 触发已有的事件处理器 ──
+    const elAtPoint = document.elementFromPoint(x, y);
+    if (elAtPoint) {
+      // 抽屉里照片 → 打开 Lightbox
+      const photoItem = elAtPoint.closest('.photo-item');
+      if (photoItem?.dataset?.large) {
+        const lb2 = document.getElementById('lightbox');
+        const lb2Img = lb2?.querySelector('img');
+        if (lb2 && lb2Img) {
+          lb2Img.src = photoItem.dataset.large;
+          lb2.classList.add('open');
+          showToast('📸 大图已打开');
+          return;
+        }
+      }
+      // 左侧 ALL LOCATIONS 城市行 → 触发原生 click（飞过去 + 开抽屉）
+      const cityRow = elAtPoint.closest('.city-row');
+      if (cityRow) {
+        cityRow.click();
+        showToast('🏙 打开城市');
+        return;
+      }
+      // RECENTLY 缩略图条 / "查看全部"按钮也走原生 click（如果命中）
+      const recentlyClickable = elAtPoint.closest('.recently-thumb, #recently-more');
+      if (recentlyClickable) {
+        recentlyClickable.click();
+        showToast('打开');
+        return;
+      }
+    }
+
+    // ── ② 模糊光点命中（光标 50px 半径内最近的光点） ──
+    const entity = findNearestLocationDot(x, y, 50);
+    const locProp = entity?.properties?.location;
+    if (locProp) {
+      const loc = locProp.getValue ? locProp.getValue() : locProp;
+      if (typeof flyAndOpenDrawer === 'function') {
+        flyAndOpenDrawer(loc);
+        showToast(`📍 ${loc.cityName || loc.country || '地点'}`);
+        return;
+      }
+    }
+
+    // ── ③ 空白处：抽屉开着就关 ──
+    const drawer = document.getElementById('drawer');
+    if (drawer?.classList.contains('open') && typeof closeDrawer === 'function') {
+      closeDrawer();
+      showToast('抽屉已关闭');
+    } else {
+      showToast('未命中（对准光点或照片）', 1500);
+    }
+  }
+
+  // ── 初始化：注入 UI + 注册键盘 + 检查 URL 参数 ──
+  function init() {
+    createGestureUI();
+
+    document.addEventListener('keydown', (e) => {
+      // 在输入框内打字时 G 不应触发
+      const tag = document.activeElement?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+
+      if (e.key === 'g' || e.key === 'G') {
+        e.preventDefault();
+        toggleGesture();
+      } else if (e.key === 'Escape' && STATE.enabled) {
+        disableGesture();
+      }
+    });
+
+    // ?gesture=1 自动启用（方便分享演示链接）
+    if (new URLSearchParams(location.search).get('gesture') === '1') {
+      // 延迟 1.5 秒等地球加载稳定
+      setTimeout(() => enableGesture(), 1500);
+    }
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', init);
+  } else {
+    init();
+  }
+})();
+</script>
+</body>
+</html>

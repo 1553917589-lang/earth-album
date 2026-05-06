@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN"
+  "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <!-- 任务唯一标识 -->
+  <key>Label</key>
+  <string>com.earthalbum.sync</string>
+
+  <!-- 要运行的脚本 -->
+  <key>ProgramArguments</key>
+  <array>
+    <string>/bin/bash</string>
+    <string>/Users/alyssa/Documents/Code/earth-album/sync.sh</string>
+  </array>
+
+  <!-- 每周一凌晨 3 点运行 -->
+  <key>StartCalendarInterval</key>
+  <dict>
+    <key>Weekday</key><integer>1</integer>
+    <key>Hour</key><integer>3</integer>
+    <key>Minute</key><integer>0</integer>
+  </dict>
+
+  <!-- 关键：如果错过了预定时间（比如电脑关着），开机后补跑一次 -->
+  <key>RunAtLoad</key>
+  <false/>
+
+  <!-- 日志 -->
+  <key>StandardOutPath</key>
+  <string>/Users/alyssa/Documents/Code/earth-album/sync.log</string>
+  <key>StandardErrorPath</key>
+  <string>/Users/alyssa/Documents/Code/earth-album/sync.log</string>
+</dict>
+</plist>

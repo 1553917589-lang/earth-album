@@ -1,0 +1,7 @@
+thumbs/
+test-photos/
+*.py
+*.log
+*.toml
+.env
+.env.local

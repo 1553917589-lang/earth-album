@@ -1,0 +1,14 @@
+# Cloudflare Pages 缓存规则
+# 文档：https://developers.cloudflare.com/pages/configuration/headers/
+
+# index.html：不缓存，保证部署后立刻生效
+/index.html
+  Cache-Control: no-cache, must-revalidate
+
+# locations.json：缓存 1 小时，平衡更新速度和加载性能
+/locations.json
+  Cache-Control: public, max-age=3600
+
+# 其他静态资源：缓存 1 天
+/*
+  Cache-Control: public, max-age=86400

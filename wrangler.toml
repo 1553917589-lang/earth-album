@@ -1,0 +1,10 @@
+# wrangler.toml · Cloudflare Pages 部署配置
+# 文档：https://developers.cloudflare.com/pages/configuration/wrangler-configuration/
+
+name = "earth-album"
+
+# Pages 部署源：当前目录（index.html + locations.json 都在这里）
+pages_build_output_dir = "."
+
+# 兼容性日期：告诉 Cloudflare Runtime 使用哪个版本的特性
+compatibility_date = "2025-01-01"

@@ -1,0 +1,31 @@
+name            = "earth-album-api"
+main            = "worker/index.js"
+compatibility_date = "2025-01-01"
+
+# D1 数据库绑定（Worker 里通过 env.DB 访问）
+[[d1_databases]]
+binding       = "DB"
+database_name = "earth-album-notes"
+database_id   = "<YOUR_D1_DATABASE_ID>"
+
+# Vectorize 向量数据库绑定（AI 搜索用）
+[[vectorize]]
+binding    = "VECTORIZE"
+index_name = "earth-album-photos"
+
+# Workers AI 绑定（视觉 + embedding 模型）
+[ai]
+binding = "AI"
+
+# ──────────────────────────────────────────────────────────
+# 敏感配置：推荐用 wrangler secret 管理而不是写在这里
+#   wrangler secret put EDIT_PASSWORD --config wrangler-worker.toml
+#   wrangler secret put TG_BOT_TOKEN  --config wrangler-worker.toml
+#   wrangler secret put TG_CHAT_ID    --config wrangler-worker.toml
+#
+# 如果只是本地测试，也可以直接写在这里（但不要 commit）：
+# [vars]
+# EDIT_PASSWORD = "<YOUR_ADMIN_PASSWORD>"
+# TG_BOT_TOKEN  = "<YOUR_TG_BOT_TOKEN>"      # 从 @BotFather 拿
+# TG_CHAT_ID    = "<YOUR_TG_CHAT_ID>"        # 你的 Telegram numeric ID
+# ──────────────────────────────────────────────────────────
